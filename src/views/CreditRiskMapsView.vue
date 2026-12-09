@@ -312,6 +312,7 @@ const trend = computed(() => {
           </div>
         </div>
 
+        <MapTimelineBar v-if="months.length" v-model="idx" v-model:trend="trendOpen" :months="months" />
         <MapTrendPanel
           v-if="trendOpen && months.length"
           :title="trend.title" :months="months" :series="trend.series" :index="idx"
@@ -319,7 +320,6 @@ const trend = computed(() => {
           :chip="sel ? sel.parcel_id : ''"
           @select="i => (idx = i)" @close="trendOpen = false" @clear="selected = null"
         />
-        <MapTimelineBar v-if="months.length" v-model="idx" v-model:trend="trendOpen" :months="months" />
       </div>
     </div>
   </div>
