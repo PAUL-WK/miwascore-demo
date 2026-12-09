@@ -1,0 +1,18 @@
+# AgriSense Finance Portal: MiwaScore demo
+
+A browser-only demo of satellite-verified crop credit for sugarcane outgrowers (Mumias zone). No backend or database: the four AgriSense services are mocked in the browser and all data is sample data.
+
+What it shows:
+- Field verification in four steps: Verify, Track record, Size and monitor, Recover
+- New field check: upload KML / KMZ / GeoJSON or draw a field, save it with the farmer's declaration, run the steps one at a time or in bulk
+- Crop health from CVI and NDRE, with monthly maps, a timeline and trend graphs
+- Risk maps for the loan portfolio over time
+
+Run locally:
+
+```bash
+npm ci
+npm run dev
+```
+
+Sign in with the pre-filled demo account. Every push to `main` deploys the site to GitHub Pages (`.github/workflows/pages.yml`).
