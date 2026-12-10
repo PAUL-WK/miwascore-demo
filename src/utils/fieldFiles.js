@@ -3,11 +3,13 @@
 import GeoJSON from 'ol/format/GeoJSON'
 import KML from 'ol/format/KML'
 import WKT from 'ol/format/WKT'
+import WKB from 'ol/format/WKB'
 import { getArea } from 'ol/sphere'
 import { unzipSync, strFromU8 } from 'fflate'
 
 export const ACCEPTED_FIELD_FILES = '.geojson,.json,.kml,.kmz,.zip,.csv'
 const OPTS = { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }
+// Geometry columns, in order of preference. Values may be WKT text or PostGIS hex (E)WKB, as pgAdmin exports `geom`.
 const WKT_COLUMNS = ['wkt', 'geom', 'geometry', 'the_geom', 'shape', 'boundary']
 
 // Minimal CSV parser: quoted values may contain commas, quotes ("") and new lines
@@ -67,17 +69,19 @@ function readCsv(text) {
   const rows = parseCsv(text)
   if (!rows.length) throw new Error('the CSV has no rows')
   const cols = Object.keys(rows[0])
-  const geomCol = cols.find(c => WKT_COLUMNS.includes(c.toLowerCase()))
-  if (!geomCol) throw new Error(`no WKT geometry column found (looked for: ${WKT_COLUMNS.join(', ')})`)
-  const wkt = new WKT()
+  const geomCols = cols.filter(c => WKT_COLUMNS.includes(c.toLowerCase()))
+    .sort((a, b) => WKT_COLUMNS.indexOf(a.toLowerCase()) - WKT_COLUMNS.indexOf(b.toLowerCase()))
+  if (!geomCols.length) throw new Error(`no geometry column found (looked for: ${WKT_COLUMNS.join(', ')})`)
+  const geomCol = geomCols[0]
+  const wkt = new WKT(), wkb = new WKB()
   const feats = []
   rows.forEach((r, i) => {
     const raw = (r[geomCol] || '').trim().replace(/^SRID=\d+;/i, '')
     if (!raw) return
     try {
-      const f = wkt.readFeature(raw, OPTS)
+      const f = /^[0-9a-f]+$/i.test(raw) ? wkb.readFeature(raw, OPTS) : wkt.readFeature(raw, OPTS)
       const props = { ...r }
-      delete props[geomCol]
+      geomCols.forEach(c => delete props[c])   // don't store the geometry again as text
       f.setProperties(props)
       feats.push(f)
     } catch {
