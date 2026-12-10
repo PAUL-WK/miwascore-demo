@@ -15,3 +15,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Python (satellite worker)
+__pycache__/
+.pytest_cache/

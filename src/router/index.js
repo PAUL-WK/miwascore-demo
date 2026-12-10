@@ -76,6 +76,16 @@ const router = createRouter({
       meta: { fullScreen: true },
       children: [{ path: '', component: () => import('@/views/CreditRiskMapsView.vue') }],
     },
+    {
+      path: '/satellite',
+      component: () => import('@/components/layouts/AppLayout.vue'),
+      children: [{ path: '', component: () => import('@/views/SatelliteIndicesView.vue') }],
+    },
+    {
+      path: '/satellite-run-:runId',
+      component: () => import('@/components/layouts/AppLayout.vue'),
+      children: [{ path: '', name: 'satellite-run', component: () => import('@/views/SatelliteRunView.vue'), props: true }],
+    },
     { path: '/', redirect: '/dashboard' },
     { path: '/:pathMatch(.*)*', component: () => import('@/views/NotFoundView.vue') },
   ],

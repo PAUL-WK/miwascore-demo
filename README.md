@@ -7,6 +7,7 @@ What it shows:
 - New field check: upload KML / KMZ / GeoJSON or draw a field, save it with the farmer's declaration, run the steps one at a time or in bulk
 - Crop health from CVI and NDRE, with monthly maps, a timeline and trend graphs
 - Risk maps for the loan portfolio over time
+- Satellite Indices: upload field boundaries, choose indices (NDRE, Chlorophyll Index and others), period and aggregation, and run them on Sentinel-2 through Google Earth Engine; results are saved to Supabase. This part needs Supabase and a GEE service account, see `docs/satellite-indices.md`
 
 Run locally:
 

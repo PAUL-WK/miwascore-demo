@@ -2,7 +2,7 @@
 import { RouterLink, useRoute } from 'vue-router'
 import {
   LayoutDashboard, FileText, AlertTriangle, Map, BadgeCheck,
-  BadgeDollarSign, Users, MapPin, Layers
+  BadgeDollarSign, Users, MapPin, Layers, Satellite
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -22,6 +22,7 @@ const navGroups = [
     { label: 'Farmers', icon: Users,  to: '/farmers' },
     { label: 'Parcels', icon: MapPin, to: '/parcels' },
     { label: 'Layers',  icon: Layers, to: '/layers' },
+    { label: 'Satellite Indices', icon: Satellite, to: '/satellite', also: ['/satellite-run-'] },
   ] },
 ]
 
