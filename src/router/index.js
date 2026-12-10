@@ -86,6 +86,26 @@ const router = createRouter({
       component: () => import('@/components/layouts/AppLayout.vue'),
       children: [{ path: '', name: 'satellite-run', component: () => import('@/views/SatelliteRunView.vue'), props: true }],
     },
+    {
+      path: '/register',
+      component: () => import('@/components/layouts/AppLayout.vue'),
+      children: [{ path: '', component: () => import('@/views/FarmerRegisterView.vue') }],
+    },
+    {
+      path: '/register-farmer-:farmerId',
+      component: () => import('@/components/layouts/AppLayout.vue'),
+      children: [{ path: '', name: 'register-farmer', component: () => import('@/views/FarmerRecordView.vue'), props: true }],
+    },
+    {
+      path: '/register-loans',
+      component: () => import('@/components/layouts/AppLayout.vue'),
+      children: [{ path: '', component: () => import('@/views/LoanRegisterView.vue') }],
+    },
+    {
+      path: '/register-loan-:loanId',
+      component: () => import('@/components/layouts/AppLayout.vue'),
+      children: [{ path: '', name: 'register-loan', component: () => import('@/views/LoanRecordView.vue'), props: true }],
+    },
     { path: '/', redirect: '/dashboard' },
     { path: '/:pathMatch(.*)*', component: () => import('@/views/NotFoundView.vue') },
   ],

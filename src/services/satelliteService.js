@@ -47,6 +47,7 @@ export const satelliteService = {
       p_field_id_column: meta.fieldIdColumn || null,
       p_plant_date_column: meta.plantDateColumn || null,
       p_crop_cycle_column: meta.cropCycleColumn || null,
+      p_plot_no_column: meta.plotNoColumn || null,
     }))
     try {
       let done = 0
@@ -127,11 +128,11 @@ export const satelliteService = {
   },
 }
 
-// CSV with the field code added from field_status, one column per index
+// CSV with PlotNo and field code added from field_status ({ gid: { plot_no, field_code } }), one column per index
 export function rowsToCsv(rows, codes, dateKey, extra, indices) {
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
-  const head = ['gid', 'field_code', dateKey, ...extra, ...indices]
-  const lines = rows.map(r => [r.gid, codes[r.gid], r[dateKey], ...extra.map(k => r[k]), ...indices.map(i => r[i])].map(esc).join(','))
+  const head = ['gid', 'plot_no', 'field_code', dateKey, ...extra, ...indices]
+  const lines = rows.map(r => [r.gid, codes[r.gid]?.plot_no, codes[r.gid]?.field_code, r[dateKey], ...extra.map(k => r[k]), ...indices.map(i => r[i])].map(esc).join(','))
   return [head.join(','), ...lines].join('\n')
 }
 

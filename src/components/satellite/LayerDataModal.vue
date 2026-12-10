@@ -9,7 +9,7 @@ const props = defineProps({ layer: { type: Object, required: true } })
 defineEmits(['close'])
 
 const rows = ref([]), page = ref(0), size = ref(20), loading = ref(false), err = ref('')
-const cols = computed(() => ['gid', ...(props.layer.columns || []).map(c => c.column), 'area_ha'])
+const cols = computed(() => ['gid', 'plot_no', ...(props.layer.columns || []).map(c => c.column), 'area_ha'])
 
 async function load() {
   loading.value = true; err.value = ''

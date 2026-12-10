@@ -63,7 +63,7 @@ def build_results(run, fields, scenes, today=None):
     for f in fields:
         gid = int(f['gid'])
         fh = by_gid_h.get(gid)
-        row = {**base, 'gid': gid, 'field_code': f.get('field_code'),
+        row = {**base, 'gid': gid, 'plot_no': f.get('plot_no'), 'field_code': f.get('field_code'),
                'recorded_plant_date': f.get('plant_date'), 'recorded_cycle': f.get('crop_cycle'),
                'area_ha': f.get('area_ha'),
                'periods_with_data': 0 if fh is None else int(len(fh)),
@@ -78,7 +78,7 @@ def build_results(run, fields, scenes, today=None):
             summ, hv, ss = seasons.analyse_field(fs, f.get('plant_date'), f.get('crop_cycle'),
                                                  run['start_date'], run['end_date'], today=today)
             row.update(summ)
-            extra = {**base, 'gid': gid, 'field_code': f.get('field_code')}
+            extra = {**base, 'gid': gid, 'plot_no': f.get('plot_no'), 'field_code': f.get('field_code')}
             harvests += [{**extra, **h} for h in hv]
             season_rows += [{**extra, **s} for s in ss]
         status.append(row)

@@ -57,7 +57,7 @@ def make_scenes(seed=1, start='2022-07-01', end=TODAY):
 
 def fields_rows():
     sq = {'type': 'Polygon', 'coordinates': [[[34.5, 0.3], [34.501, 0.3], [34.501, 0.301], [34.5, 0.301], [34.5, 0.3]]]}
-    return [{'gid': i + 1, 'field_code': c, 'crop_cycle': cyc, 'plant_date': d, 'area_ha': 1.2, 'geometry': sq}
+    return [{'gid': i + 1, 'plot_no': f'PLT-{i + 1:06d}', 'field_code': c, 'crop_cycle': cyc, 'plant_date': d, 'area_ha': 1.2, 'geometry': sq}
             for i, (c, cyc, d, _) in enumerate(FIELDS)]
 
 

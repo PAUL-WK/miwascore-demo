@@ -96,6 +96,7 @@ const rows = computed(() => {
     (!fStage.value || s.stage === fStage.value))
 })
 const columns = computed(() => [
+  { key: 'plot_no', label: 'PlotNo', sortable: true },
   { key: 'code', label: 'Field', sortable: true },
   { key: 'recorded_cycle', label: 'Recorded cycle', sortable: true },
   { key: 'recorded_plant_date', label: 'Recorded date', sortable: true },
@@ -118,7 +119,7 @@ const sortedFields = computed(() => [...summaries.value].sort((a, b) => String(a
 const latestText = l => !l ? '—' : SAT_INDEX_KEYS.filter(k => l[k] != null)
   .map(k => `${indexInfo(k).label} ${Number(l[k]).toFixed(indexInfo(k).axis === 'ci' ? 2 : 3)}`).join(' · ') || '—'
 
-const codes = computed(() => Object.fromEntries(summaries.value.map(s => [s.gid, s.field_code])))
+const codes = computed(() => Object.fromEntries(summaries.value.map(s => [s.gid, { plot_no: s.plot_no, field_code: s.field_code }])))
 const usedIdx = rows => SAT_INDEX_KEYS.filter(k => rows.some(x => x[k] != null))
 async function downloadHarmonized() {
   try {
@@ -135,7 +136,7 @@ async function downloadRaw() {
   } catch (e) { err.value = e.message }
 }
 function downloadSummary() {
-  const cols = ['gid', 'code', 'recorded_cycle', 'recorded_plant_date', 'area_ha', 'periods_with_data', 'periods_total', 'harvests_detected', 'harvests_after_record',
+  const cols = ['gid', 'plot_no', 'code', 'recorded_cycle', 'recorded_plant_date', 'area_ha', 'periods_with_data', 'periods_total', 'harvests_detected', 'harvests_after_record',
     'date_check', 'cycle_now', 'current_season_start', 'current_age_months', 'stage', 'expected_harvest_from',
     'expected_harvest_typical', 'expected_harvest_to', 'cane_confidence']
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
@@ -231,6 +232,7 @@ const selCls = 'rounded-md border border-slate-300 bg-white px-3 py-2 text-sm fo
                 </template>
               </div>
               <UiDataTable :columns="columns" :rows="rows" row-key="gid" :loading="loadingSummaries" :default-sort="{ key: 'code', dir: 'asc' }" empty-text="No fields match.">
+                <template #cell-plot_no="{ row }"><span class="whitespace-nowrap font-mono text-xs text-slate-700">{{ row.plot_no || '—' }}</span></template>
                 <template #cell-code="{ row }"><span class="whitespace-nowrap font-medium text-slate-900">{{ row.code }}</span></template>
                 <template #cell-recorded_cycle="{ row }"><span class="whitespace-nowrap">{{ row.recorded_cycle || '—' }}</span></template>
                 <template #cell-recorded_plant_date="{ row }"><span class="whitespace-nowrap tabular-nums">{{ fmtDate(row.recorded_plant_date) }}</span></template>
@@ -256,7 +258,7 @@ const selCls = 'rounded-md border border-slate-300 bg-white px-3 py-2 text-sm fo
             <template v-else>
               <label class="block max-w-sm text-sm text-slate-600">Field
                 <select v-model.number="fieldId" :class="selCls" class="mt-1 w-full">
-                  <option v-for="s in sortedFields" :key="s.gid" :value="s.gid">{{ s.code }}</option>
+                  <option v-for="s in sortedFields" :key="s.gid" :value="s.gid">{{ s.plot_no ? `${s.plot_no} · ` : "" }}{{ s.code ?? s.gid }}</option>
                 </select>
               </label>
 

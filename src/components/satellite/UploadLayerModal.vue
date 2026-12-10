@@ -12,6 +12,7 @@ const emit = defineEmits(['close', 'saved'])
 const file = ref(null), features = ref([]), reading = ref(false), err = ref('')
 const name = ref(''), columns = ref([])
 const idCol = ref(''), dateCol = ref(''), cycleCol = ref('')
+const plotCol = ref('')   // file column holding PlotNo (stored as plot_no, not as its own column)
 const saving = ref(false), progress = ref(0), dragging = ref(false)
 const gpkgLayers = ref([]), gpkgLayer = ref('')   // GeoPackage with several feature layers
 
@@ -19,7 +20,15 @@ const tableName = computed(() => {
   const s = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50)
   return `lyr_${s || 'layer'}`
 })
-const included = computed(() => columns.value.filter(c => c.include))
+const included = computed(() => columns.value.filter(c => c.include && c.name !== plotCol.value))
+const plotValue = f => { const v = plotCol.value ? f.properties?.[plotCol.value] : null; return v == null ? '' : String(v).trim().toUpperCase() }
+const plotStats = computed(() => {
+  if (!plotCol.value) return { given: 0, blank: features.value.length, dupes: [] }
+  const seen = new Map()
+  for (const f of features.value) { const v = plotValue(f); if (v) seen.set(v, (seen.get(v) || 0) + 1) }
+  const given = [...seen.values()].reduce((a, b) => a + b, 0)
+  return { given, blank: features.value.length - given, dupes: [...seen].filter(([, n]) => n > 1).map(([k]) => k) }
+})
 const totalArea = computed(() => features.value.reduce((a, f) => a + (f.area_ha || 0), 0))
 const geometryType = computed(() => [...new Set(features.value.map(f => f.geometry.type))].join(', '))
 const dateProblems = computed(() => {
@@ -45,6 +54,7 @@ async function pick(f, layer = null) {
     idCol.value = byName(guessColumn(names, 'id'))
     dateCol.value = byName(guessColumn(names, 'date'))
     cycleCol.value = byName(guessColumn(names, 'cycle'))
+    plotCol.value = names.find(n => /^plot[_ ]?(no|num|number|code|id)$/i.test(n)) || ''
     const d = columns.value.find(c => c.column === dateCol.value)
     if (d) d.type = 'date'
   } catch (e) {
@@ -52,7 +62,7 @@ async function pick(f, layer = null) {
     if (!gpkgLayers.value.length) file.value = null
   } finally { reading.value = false }
 }
-function clear() { file.value = null; features.value = []; columns.value = []; err.value = ''; gpkgLayers.value = []; gpkgLayer.value = '' }
+function clear() { plotCol.value = ''; file.value = null; features.value = []; columns.value = []; err.value = ''; gpkgLayers.value = []; gpkgLayer.value = '' }
 function onGpkgLayer(t) { name.value = ''; pick(file.value, t) }
 function onDateCol(v) {
   dateCol.value = v
@@ -76,16 +86,18 @@ async function save() {
   if (new Set(cols.map(c => c.column)).size !== cols.length) return (err.value = 'Two columns have the same table name.')
   const mapped = [idCol.value, dateCol.value, cycleCol.value].filter(Boolean)
   if (mapped.some(m => !cols.find(c => c.column === m))) return (err.value = 'The ID, date and cycle columns must be included.')
+  if (plotStats.value.dupes.length) return (err.value = `PlotNo must be unique. Repeated: ${plotStats.value.dupes.slice(0, 5).join(', ')}${plotStats.value.dupes.length > 5 ? ' …' : ''}`)
 
   saving.value = true; progress.value = 0
   const rows = features.value.map(f => ({
-    properties: Object.fromEntries(cols.map(c => [c.column, toColumnValue(f.properties?.[c.name], c.type)])),
+    properties: { ...Object.fromEntries(cols.map(c => [c.column, toColumnValue(f.properties?.[c.name], c.type)])), plot_no: plotValue(f) || null },
     geometry: f.geometry,
   }))
   try {
     const layer = await satelliteService.createLayer(
       { name: name.value.trim(), sourceFile: file.value?.name, geometryType: geometryType.value,
-        fieldIdColumn: idCol.value, plantDateColumn: dateCol.value, cropCycleColumn: cycleCol.value },
+        fieldIdColumn: idCol.value, plantDateColumn: dateCol.value, cropCycleColumn: cycleCol.value,
+        plotNoColumn: plotCol.value },
       cols.map(({ name: n, column, type }) => ({ name: n, column, type })),
       rows, p => { progress.value = Math.round(p * 100) })
     emit('saved', layer)
@@ -141,23 +153,33 @@ const cellIn = 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-s
           </div>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-3">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="block text-slate-600">PlotNo column
+            <select v-model="plotCol" :class="inCls" class="mt-1">
+              <option value="">None: generate PLT-000001, …</option><option v-for="c in columns" :key="c.name" :value="c.name">{{ c.name }}</option>
+            </select>
+          </label>
           <label class="block text-slate-600">Field ID column
             <select :value="idCol" :class="inCls" class="mt-1" @change="onIdCol($event.target.value)">
-              <option value="">Use the row number</option><option v-for="c in columns" :key="c.column" :value="c.column">{{ c.name }}</option>
+              <option value="">Use the row number</option><option v-for="c in columns.filter(x => x.name !== plotCol)" :key="c.column" :value="c.column">{{ c.name }}</option>
             </select>
           </label>
           <label class="block text-slate-600">Plant / ratoon date column
             <select :value="dateCol" :class="inCls" class="mt-1" @change="onDateCol($event.target.value)">
-              <option value="">None</option><option v-for="c in columns" :key="c.column" :value="c.column">{{ c.name }}</option>
+              <option value="">None</option><option v-for="c in columns.filter(x => x.name !== plotCol)" :key="c.column" :value="c.column">{{ c.name }}</option>
             </select>
           </label>
           <label class="block text-slate-600">Crop cycle column
             <select :value="cycleCol" :class="inCls" class="mt-1" @change="onCycleCol($event.target.value)">
-              <option value="">None</option><option v-for="c in columns" :key="c.column" :value="c.column">{{ c.name }}</option>
+              <option value="">None</option><option v-for="c in columns.filter(x => x.name !== plotCol)" :key="c.column" :value="c.column">{{ c.name }}</option>
             </select>
           </label>
         </div>
+        <p class="text-xs text-slate-500">
+          <template v-if="plotCol">{{ plotStats.given }} features have a PlotNo<template v-if="plotStats.blank">, {{ plotStats.blank }} blank ones get a generated PLT-number</template>.</template>
+          <template v-else>Every feature gets a generated PlotNo (PLT-000001, …). Farmers are attached to parcels by PlotNo.</template>
+        </p>
+        <p v-if="plotStats.dupes.length" class="rounded-md bg-red-50 px-3 py-2 text-red-700">PlotNo repeated in the file: {{ plotStats.dupes.slice(0, 8).join(', ') }}<template v-if="plotStats.dupes.length > 8"> …</template></p>
         <p v-if="dateProblems" class="rounded-md bg-amber-50 px-3 py-2 text-amber-800">{{ dateProblems }} features have a date that could not be read. They will be saved without a date.</p>
 
         <div>
@@ -168,7 +190,7 @@ const cellIn = 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-s
                 <tr><th class="w-10 px-3 py-2 text-left">Keep</th><th class="px-3 py-2 text-left">In the file</th><th class="px-3 py-2 text-left">Table column</th><th class="px-3 py-2 text-left">Type</th><th class="px-3 py-2 text-left">First value</th></tr>
               </thead>
               <tbody>
-                <tr v-for="c in columns" :key="c.name" class="border-t border-slate-100" :class="c.include ? '' : 'text-slate-400'">
+                <tr v-for="c in columns" v-show="c.name !== plotCol" :key="c.name" class="border-t border-slate-100" :class="c.include ? '' : 'text-slate-400'">
                   <td class="px-3 py-1.5"><input v-model="c.include" type="checkbox" :disabled="[idCol, dateCol, cycleCol].includes(c.column)" /></td>
                   <td class="px-3 py-1.5">{{ c.name }}</td>
                   <td class="px-3 py-1.5"><input v-model="c.column" :class="cellIn" class="font-mono" :disabled="!c.include || [idCol, dateCol, cycleCol].includes(c.column)" /></td>
@@ -184,7 +206,7 @@ const cellIn = 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-s
             </table>
           </div>
           <p class="mt-1.5 text-xs text-slate-500">
-            The table also gets gid, geom (EPSG:4326) and area_ha. Untick columns you don't want stored, such as farmer names, phone numbers or ID numbers.
+            The table also gets gid, plot_no, geom (EPSG:4326) and area_ha. Untick columns you don't want stored, such as farmer names, phone numbers or ID numbers.
           </p>
         </div>
       </template>

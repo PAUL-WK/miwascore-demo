@@ -127,6 +127,8 @@ def test_full_run_fills_every_table(scenes_csv):
     for code in 'ABDE':
         assert status[code]['cane_confidence'] == 'high' and status[code]['date_check'] == 'match'
     assert status['A']['latest'] and set(status['A']['latest']) == {'ndre', 'cire'}
+    assert status['A']['plot_no'] == 'PLT-000001'
+    assert all(h['plot_no'] for h in t['harvest_events']) and all(s['plot_no'] for s in t['crop_seasons'])
 
     # seasons: A had RATOON 1 from the record, then RATOON 2 after the Aug 2025 harvest
     sa = [s for s in t['crop_seasons'] if s['field_code'] == 'A']

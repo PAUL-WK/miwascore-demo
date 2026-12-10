@@ -34,6 +34,7 @@ const added = ref(null)          // gids of the rows just added
 // ── upload ──────────────────────────────────────────────────────────────────
 const file = ref(null), fileFeatures = ref([]), reading = ref(false), dragging = ref(false)
 const mapping = ref({})          // table column -> file column ('' = leave empty)
+const plotFrom = ref('')         // file column with PlotNo ('' = generate)
 const fileCols = computed(() => {
   const s = new Set()
   fileFeatures.value.slice(0, 500).forEach(f => Object.keys(f.properties || {}).forEach(k => s.add(k)))
@@ -55,12 +56,15 @@ async function pick(f) {
       m[c.column] = hit || ''
     }
     mapping.value = m
+    plotFrom.value = fileCols.value.find(fc => fc === props.layer.plot_no_column) ||
+      fileCols.value.find(fc => /^plot[_ ]?(no|num|number|code|id)$/i.test(fc)) || ''
   } catch (e) {
     err.value = `Could not read ${f.name}: ${e.message}`
     file.value = null
   } finally { reading.value = false }
 }
-const unmatched = computed(() => fileCols.value.filter(fc => !Object.values(mapping.value).includes(fc)))
+const unmatched = computed(() => fileCols.value.filter(fc => fc !== plotFrom.value && !Object.values(mapping.value).includes(fc)))
+const plotOf = v => (v == null ? null : String(v).trim().toUpperCase() || null)
 
 // ── draw ────────────────────────────────────────────────────────────────────
 const mapEl = ref(null), bm = ref('satellite'), drawing = ref(false), loadingMap = ref(false)
@@ -115,7 +119,7 @@ function startDraw() {
   draw.on('drawend', e => {
     const n = ++uid
     e.feature.set('n', n)
-    drawn.value.push({ uid: n, feature: markRaw(e.feature), area_ha: areaOf(e.feature), values: emptyValues() })
+    drawn.value.push({ uid: n, feature: markRaw(e.feature), area_ha: areaOf(e.feature), plot_no: '', values: emptyValues() })
     stopDraw()
   })
   map.addInteraction(draw)
@@ -132,18 +136,24 @@ async function save() {
   let features
   if (mode.value === 'upload') {
     features = fileFeatures.value.map(f => ({
-      properties: Object.fromEntries(tableCols.value.filter(c => mapping.value[c.column])
-        .map(c => [c.column, toColumnValue(f.properties?.[mapping.value[c.column]], c.type)])),
+      properties: {
+        ...Object.fromEntries(tableCols.value.filter(c => mapping.value[c.column])
+          .map(c => [c.column, toColumnValue(f.properties?.[mapping.value[c.column]], c.type)])),
+        plot_no: plotFrom.value ? plotOf(f.properties?.[plotFrom.value]) : null,
+      },
       geometry: f.geometry,
     }))
   } else {
     if (drawing.value) stopDraw()
     features = drawn.value.map(d => ({
-      properties: Object.fromEntries(tableCols.value.map(c => [c.column, toColumnValue(d.values[c.column], c.type)])),
+      properties: { ...Object.fromEntries(tableCols.value.map(c => [c.column, toColumnValue(d.values[c.column], c.type)])), plot_no: plotOf(d.plot_no) },
       geometry: fmt.writeGeometryObject(d.feature.getGeometry(), { ...OPTS, decimals: 7 }),
     }))
   }
   if (!features.length) return (err.value = mode.value === 'upload' ? 'Choose a file first.' : 'Draw at least one polygon.')
+  const given = features.map(f => f.properties.plot_no).filter(Boolean)
+  const dupes = [...new Set(given.filter((v, i) => given.indexOf(v) !== i))]
+  if (dupes.length) return (err.value = `PlotNo must be unique. Repeated: ${dupes.slice(0, 5).join(', ')}`)
   saving.value = true; progress.value = 0
   try {
     added.value = await satelliteService.addFeatures(props.layer.id, features, p => { progress.value = Math.round(p * 100) })
@@ -204,6 +214,16 @@ const inputType = t => (t === 'date' ? 'date' : t === 'numeric' || t === 'intege
                   <tr><th class="px-3 py-2 text-left">Table column</th><th class="px-3 py-2 text-left">Type</th><th class="px-3 py-2 text-left">From file column</th><th class="px-3 py-2 text-left">First value</th></tr>
                 </thead>
                 <tbody>
+                  <tr class="border-t border-slate-100 bg-slate-50">
+                    <td class="px-3 py-1.5 font-mono">plot_no</td>
+                    <td class="px-3 py-1.5 text-slate-600">PlotNo</td>
+                    <td class="px-3 py-1.5">
+                      <select v-model="plotFrom" :class="cellIn">
+                        <option value="">Generate (PLT-000001, …)</option><option v-for="fc in fileCols" :key="fc" :value="fc">{{ fc }}</option>
+                      </select>
+                    </td>
+                    <td class="max-w-[12rem] truncate px-3 py-1.5 text-slate-600">{{ plotFrom ? (plotOf(fileFeatures[0].properties?.[plotFrom]) ?? 'generated') : 'generated' }}</td>
+                  </tr>
                   <tr v-for="c in tableCols" :key="c.column" class="border-t border-slate-100">
                     <td class="px-3 py-1.5 font-mono">{{ c.column }}</td>
                     <td class="px-3 py-1.5 text-slate-600">{{ c.type }}</td>
@@ -240,7 +260,7 @@ const inputType = t => (t === 'date' ? 'date' : t === 'numeric' || t === 'intege
           <table class="w-full text-sm">
             <thead class="sticky top-0 bg-slate-100 text-xs uppercase text-slate-700">
               <tr>
-                <th class="px-3 py-2 text-left">New</th><th class="px-3 py-2 text-right">Area (ha)</th>
+                <th class="px-3 py-2 text-left">New</th><th class="px-3 py-2 text-right">Area (ha)</th><th class="px-3 py-2 text-left">PlotNo</th>
                 <th v-for="c in tableCols" :key="c.column" class="px-3 py-2 text-left font-mono normal-case">{{ c.column }}</th><th />
               </tr>
             </thead>
@@ -248,6 +268,7 @@ const inputType = t => (t === 'date' ? 'date' : t === 'numeric' || t === 'intege
               <tr v-for="d in drawn" :key="d.uid" class="border-t border-slate-100">
                 <td class="px-3 py-1.5 font-medium">New {{ d.uid }}</td>
                 <td class="px-3 py-1.5 text-right tabular-nums">{{ d.area_ha }}</td>
+                <td class="px-2 py-1.5"><input v-model="d.plot_no" placeholder="Generated" :class="cellIn" /></td>
                 <td v-for="c in tableCols" :key="c.column" class="px-2 py-1.5">
                   <select v-if="c.type === 'boolean'" v-model="d.values[c.column]" :class="cellIn">
                     <option :value="null">—</option><option :value="true">yes</option><option :value="false">no</option>

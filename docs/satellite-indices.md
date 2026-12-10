@@ -5,6 +5,8 @@ The **Satellite Indices** page (menu: Field Data → Satellite Indices) lets you
 2. queue a run that chooses indices, dates, and how values are harmonised (monthly mean by default);
 3. look at the results per field (trend chart, harvests, seasons, expected harvest) and download them.
 
+Every uploaded polygon is a **parcel** with a unique **PlotNo**. The **Farmer Register** attaches farmers to parcels by PlotNo, and the **Loan Register** records loans to farmers against their parcels, so a loan can be read alongside the satellite result of each parcel it is secured on.
+
 All data sits in the Supabase database (Postgres + PostGIS). The app is a static site. The satellite work is done by a Python worker (`pipeline/`) on GitHub Actions.
 
 ## Database design
@@ -23,20 +25,34 @@ run ─────► index_runs ───────────────�
                           │
                           ▼
                        harvest_events ─► crop_seasons ─► field_status
+
+lyr_<name> row ──► parcels (plot_no) ◄── farmer_parcels ──► farmers ◄── loans ──► loan_parcels ──► parcels
 ```
+
+A farmer can hold several parcels, and a parcel can have several farmers (joint owners, family). A loan belongs to one farmer and is secured on one or more of that farmer's parcels.
 
 | Table | One row per | Main columns |
 |---|---|---|
-| `layers` | uploaded layer | name, table_name, source_file, feature_count, bbox, columns (source name, table column, type), field_id_column, plant_date_column, crop_cycle_column |
-| `lyr_<name>` | feature in that upload | gid, *every kept column from the file with its own type*, geom (MultiPolygon, EPSG:4326, spatial index), area_ha |
+| `layers` | uploaded layer | name, table_name, source_file, feature_count, bbox, columns (source name, table column, type), plot_no_column, field_id_column, plant_date_column, crop_cycle_column |
+| `lyr_<name>` | feature in that upload | gid, plot_no (unique), *every kept column from the file with its own type*, geom (MultiPolygon, EPSG:4326, spatial index), area_ha |
 | `index_runs` | run | layer_id, feature_gids (only these rows; empty = all), indices, start_date, end_date, period (month/week/scene), stat (mean/median/max), cloud settings, detect_seasons, status, progress |
 | `indices` | field × clear scene | run_id, layer_id, gid, scene_date, satellite, clear_pixels, field_pixels, clear_fraction, ndre, cire, cigreen, cvi, ndvi, evi, ndmi |
 | `indices_harmonized` | field × period | run_id, layer_id, gid, period, stat, period_start, n_scenes, clear_fraction, ndre, cire, … |
-| `harvest_events` | harvest found | gid, field_code, harvest_date, window_start, window_end, ndre_before, ndre_after |
-| `crop_seasons` | season | gid, field_code, season_no, crop_cycle, start_date, end_date, status, length_months, peak_ndre, weeks_full_canopy |
-| `field_status` | field × run | gid, field_code, recorded_plant_date, recorded_cycle, periods_with_data, latest, date_check, cycle_now, stage, expected_harvest_from / typical / to, cane_confidence |
+| `harvest_events` | harvest found | gid, plot_no, field_code, harvest_date, window_start, window_end, ndre_before, ndre_after |
+| `crop_seasons` | season | gid, plot_no, field_code, season_no, crop_cycle, start_date, end_date, status, length_months, peak_ndre, weeks_full_canopy |
+| `field_status` | field × run | gid, plot_no, field_code, recorded_plant_date, recorded_cycle, periods_with_data, latest, date_check, cycle_now, stage, expected_harvest_from / typical / to, cane_confidence |
 
-`gid` links every result row back to its row in the layer table: `lyr_<name>.gid`.
+| `parcels` | polygon in any layer | plot_no (primary key), layer_id, gid, field_code, area_ha |
+| `farmers` | farmer | farmer_no (FRM-000001), full_name, id_number (unique), phone, attributes (other columns from the import, as JSON) |
+| `farmer_parcels` | farmer × parcel | farmer_id, plot_no, role (owner, co-owner, …), share_pct |
+| `loans` | loan | loan_no (LN-000001), farmer_id, amount_kes, purpose, status, applied_on, disbursed_on, due_date, notes |
+| `loan_parcels` | loan × parcel | loan_id, plot_no (must be one of the farmer's parcels) |
+
+`gid` links every result row back to its row in the layer table: `lyr_<name>.gid`. `plot_no` links it to the parcel, and through it to farmers and loans.
+
+**PlotNo.** If the upload has a PlotNo column, its values are used (trimmed, upper case). Blank values, and every row when there is no PlotNo column, get the next code from `PLT-000001`, `PLT-000002`, …. PlotNo is unique across all layers; an upload with a PlotNo that already exists is refused.
+
+Views for the app (they follow the same access rules as the tables): `parcel_latest_status` (each parcel's result from its latest finished run), `parcel_overview` (parcel, layer, farmers, latest result), `farmer_overview` (farmer with parcel count, area, PlotNos, loans and outstanding amount) and `loan_overview` (loan with farmer details, PlotNos and area).
 
 ### Functions
 
@@ -44,11 +60,12 @@ The browser can't create tables, so these do it. They check column names and typ
 
 | Function | What it does |
 |---|---|
-| `create_layer(name, source_file, geometry_type, columns, field_id_column, plant_date_column, crop_cycle_column)` | Creates `lyr_<name>` with the given columns, a spatial index and access rules, and registers it in `layers`. If the name is taken, it adds `_2`, `_3`, … |
-| `insert_layer_features(layer_id, features)` | Loads GeoJSON features into the table, for the first upload and when adding features later. Geometries are made valid and stored as MultiPolygon, `area_ha` is computed, and the new rows' `gid`s are returned. |
+| `create_layer(name, source_file, geometry_type, columns, field_id_column, plant_date_column, crop_cycle_column, plot_no_column)` | Creates `lyr_<name>` with the given columns, a spatial index and access rules, and registers it in `layers`. If the name is taken, it adds `_2`, `_3`, … |
+| `insert_layer_features(layer_id, features)` | Loads GeoJSON features into the table, for the first upload and when adding features later. Geometries are made valid and stored as MultiPolygon, `area_ha` is computed, a PlotNo is generated where none is given, each row is added to `parcels`, and the new rows' `gid`s are returned. |
 | `layer_fields(layer_id)` | gid, field code, plant date, crop cycle and geometry: what the worker needs. |
 | `layer_rows(layer_id, limit, offset)` | A page of the table's rows without geometry, for the app's View data. |
-| `drop_layer(layer_id)` | Drops the table and removes its runs and results. |
+| `drop_layer(layer_id)` | Drops the table and removes its runs, results and parcels. Refused while any of its parcels is on a loan. |
+| `import_farmers(rows)` | Adds or updates farmers and attaches them to parcels by PlotNo; returns a report (see below). |
 | `add_index_column(name)` | Adds a new index column to `indices` and `indices_harmonized` (service role only). |
 
 ### Querying in SQL (pgAdmin / Supabase SQL editor)
@@ -135,10 +152,10 @@ For local development, put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `
 
      Only polygons and multipolygons are loaded. A pgAdmin export without an extension needs renaming to `.csv`.
    - Every column becomes a table column. You can rename columns, change their types, or untick ones you don't want stored, such as farmer names or phone numbers.
-   - Choose the field ID, plant/ratoon date and crop cycle columns. The table is created as `lyr_<layer name>`.
+   - Choose the PlotNo, field ID, plant/ratoon date and crop cycle columns. Without a PlotNo column, or where a value is blank, a code is generated (`PLT-000001`, …). The table is created as `lyr_<layer name>`.
 2. **Add features later (optional).** On a layer, choose **Options → Add features** to append rows to its table, e.g. a field you are verifying:
    - **Upload file:** any accepted format. The file's columns are matched to the table's columns by name, and you can change the match. Columns the table doesn't have are not stored.
-   - **Draw on map:** the layer's fields are shown for reference. Draw one or more polygons and fill in their values in the form below the map. Corners can be dragged to adjust a shape.
+   - **Draw on map:** the layer's fields are shown for reference. Draw one or more polygons and fill in their PlotNo (or leave it blank to generate one) and values in the form below the map. Corners can be dragged to adjust a shape.
 
    New rows get the next `gid`s. Earlier runs don't include them. After adding, **Run indices for these** queues a run on just the new rows (`index_runs.feature_gids`). A whole-layer run uses every row in the table when the worker starts it.
 3. **New run.** Choose the layer, indices, dates, period and value per period, cloud screening, and whether to find harvests and seasons.
@@ -148,6 +165,20 @@ For local development, put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `
    - **Fields:** reads `field_status`.
    - **Trend:** reads `indices_harmonized`, `harvest_events` and `crop_seasons`.
    - **Downloads:** Harmonised CSV, Scenes CSV (raw `indices`) and Field status CSV.
+
+## Farmers and loans
+
+**Farmer Register** (menu: Field Data → Farmer Register)
+- **Import farmers** reads a CSV with one row per farmer per parcel: a farmer with three parcels has three rows. Map the columns for PlotNo, Name, Contact, ID number, and optionally the role on the parcel and the share (%). Other columns can be kept as extra details on the farmer.
+- Farmers are matched by **ID number**: a farmer whose ID number is already in the register is updated, not added again. Rows without an ID number are grouped by name and contact within the same file, but a later import can't match them.
+- The report after an import lists the rows whose PlotNo isn't in any layer (the farmer is saved, the parcel isn't attached) and the rows skipped because they have no name.
+- The **Parcels** tab lists every parcel with its farmers and latest satellite result; tick **Only parcels without a farmer** to find gaps.
+- A farmer's record shows their details, their parcels (with stage, date check and cane confidence from the latest run) and their loans.
+
+**Loan Register** (menu: Field Data → Loan Register)
+- **New loan**: choose the farmer, amount, dates and purpose, then tick the parcels the loan is for. Only that farmer's parcels are offered, and the database refuses any other.
+- Status moves Draft → Submitted → Under review → Approved → Disbursed → Repaid → Closed, with Rejected and Defaulted on the way. Disbursing records the disbursement and due dates.
+- A loan's record shows each parcel's latest satellite result and counts the parcels with no run yet, not cane-like or low confidence, and recorded dates that don't match.
 
 ## Running the worker yourself
 

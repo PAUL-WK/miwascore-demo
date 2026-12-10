@@ -75,7 +75,7 @@ const layerColumns = [
   { key: 'table_name', label: 'Table', sortable: true },
   { key: 'feature_count', label: 'Features', sortable: true, align: 'right' },
   { key: 'columns', label: 'Columns' },
-  { key: 'mapped', label: 'ID / date / cycle' },
+  { key: 'mapped', label: 'PlotNo / ID / date / cycle' },
   { key: 'source_file', label: 'Source file', sortable: true },
   { key: 'created_at', label: 'Uploaded', sortable: true },
   { key: 'options', label: 'Options', align: 'right' },
@@ -84,7 +84,7 @@ const layerColumns = [
 async function downloadRun(r) {
   try {
     const [rows, status] = await Promise.all([satelliteService.allHarmonized(r.id), satelliteService.fieldStatus(r.id)])
-    const codes = Object.fromEntries(status.map(s => [s.gid, s.field_code]))
+    const codes = Object.fromEntries(status.map(s => [s.gid, { plot_no: s.plot_no, field_code: s.field_code }]))
     const idx = SAT_INDEX_KEYS.filter(k => rows.some(x => x[k] != null))
     downloadText(`run-${r.run_no}-${r.period}-${r.stat}.csv`, rowsToCsv(rows, codes, 'period_start', ['n_scenes', 'clear_fraction'], idx))
   } catch (e) { err.value = e.message }
@@ -167,7 +167,7 @@ function runAdded(gids) { runForLayer.value = addToLayer.value.id; runGids.value
           <template #cell-feature_count="{ row }"><span class="tabular-nums">{{ row.feature_count }}</span></template>
           <template #cell-columns="{ row }"><span class="tabular-nums">{{ (row.columns || []).length }}</span></template>
           <template #cell-mapped="{ row }">
-            <span class="whitespace-nowrap font-mono text-xs text-slate-600">{{ [row.field_id_column || 'gid', row.plant_date_column || '—', row.crop_cycle_column || '—'].join(' / ') }}</span>
+            <span class="whitespace-nowrap font-mono text-xs text-slate-600">{{ [row.plot_no_column || 'generated', row.field_id_column || 'gid', row.plant_date_column || '—', row.crop_cycle_column || '—'].join(' / ') }}</span>
           </template>
           <template #cell-created_at="{ row }"><span class="whitespace-nowrap tabular-nums">{{ fmtDateTime(row.created_at) }}</span></template>
           <template #cell-options="{ row }"><UiRowOptions labelled :items="layerOptions(row)" /></template>
