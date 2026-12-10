@@ -1,5 +1,5 @@
 // Read field boundaries from a file into plain GeoJSON features (EPSG:4326).
-// Supports GeoJSON, KML, KMZ, zipped shapefile and CSV with a WKT geometry column.
+// Supports GeoPackage, GeoJSON, KML, KMZ, zipped shapefile and CSV with a WKT or hex WKB geometry column.
 import GeoJSON from 'ol/format/GeoJSON'
 import KML from 'ol/format/KML'
 import WKT from 'ol/format/WKT'
@@ -7,7 +7,7 @@ import WKB from 'ol/format/WKB'
 import { getArea } from 'ol/sphere'
 import { unzipSync, strFromU8 } from 'fflate'
 
-export const ACCEPTED_FIELD_FILES = '.geojson,.json,.kml,.kmz,.zip,.csv'
+export const ACCEPTED_FIELD_FILES = '.gpkg,.geojson,.json,.kml,.kmz,.zip,.csv'
 const OPTS = { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }
 // Geometry columns, in order of preference. Values may be WKT text or PostGIS hex (E)WKB, as pgAdmin exports `geom`.
 const WKT_COLUMNS = ['wkt', 'geom', 'geometry', 'the_geom', 'shape', 'boundary']
@@ -57,6 +57,24 @@ function toFeatures(olFeatures) {
   return out
 }
 
+// GeoPackage: read in the browser with SQLite compiled to WebAssembly (loaded only when needed)
+let sqlPromise = null
+async function loadSql() {
+  if (!sqlPromise) {
+    sqlPromise = Promise.all([import('sql.js'), import('sql.js/dist/sql-wasm.wasm?url')])
+      .then(([m, wasm]) => m.default({ locateFile: () => wasm.default }))
+  }
+  return sqlPromise
+}
+async function readGpkg(file, table) {
+  const [{ readGeoPackage }, SQL] = await Promise.all([import('./geopackage.js'), loadSql()])
+  const { layers, layer, collection } = readGeoPackage(SQL, new Uint8Array(await file.arrayBuffer()), table)
+  const feats = toFeatures(new GeoJSON().readFeatures(collection, OPTS))
+  feats.layers = layers          // the file's feature layers, so the user can pick another one
+  feats.layer = layer.table
+  return feats
+}
+
 async function readShapefileZip(file) {
   const { parseZip } = await import('shpjs')
   const parsed = await parseZip(await file.arrayBuffer())
@@ -91,8 +109,10 @@ function readCsv(text) {
   return toFeatures(feats)
 }
 
-export async function readFieldFile(file) {
+// `options.layer`: for a GeoPackage with several feature layers, the table to read (default: the first)
+export async function readFieldFile(file, options = {}) {
   const ext = file.name.split('.').pop().toLowerCase()
+  if (ext === 'gpkg') return readGpkg(file, options.layer)
   if (ext === 'geojson' || ext === 'json') return toFeatures(new GeoJSON().readFeatures(await file.text(), OPTS))
   if (ext === 'kml') return toFeatures(new KML({ extractStyles: false }).readFeatures(await file.text(), OPTS))
   if (ext === 'kmz') {
@@ -103,13 +123,13 @@ export async function readFieldFile(file) {
   }
   if (ext === 'zip') return readShapefileZip(file)
   if (ext === 'csv') return readCsv(await file.text())
-  throw new Error('use a .geojson, .kml, .kmz, .zip (shapefile) or .csv file')
+  throw new Error('use a .gpkg, .geojson, .kml, .kmz, .zip (shapefile) or .csv file')
 }
 
 // Best guess for the ID / plant date / crop cycle columns
 const GUESS = {
   id: ['field_id', 'field_code', 'lead_opportunity_id', 'lead_oppor', 'parcel_code', 'plot_no', 'id', 'name'],
-  date: ['plant_dt', 'plant_date', 'planting_date', 'actual_date_of_plant_ratoon', 'actual_dat', 'ratoon_date'],
+  date: ['plant_dt', 'plant_date', 'plant_ratoon_date', 'planting_date', 'actual_date_of_plant_ratoon', 'actual_dat', 'plant_rato', 'ratoon_date'],
   cycle: ['cycle', 'crop_cycle', 'current_crop_cycle', 'current_cr'],
 }
 export function guessColumn(columns, kind) {

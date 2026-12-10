@@ -13,6 +13,7 @@ const file = ref(null), features = ref([]), reading = ref(false), err = ref('')
 const name = ref(''), columns = ref([])
 const idCol = ref(''), dateCol = ref(''), cycleCol = ref('')
 const saving = ref(false), progress = ref(0), dragging = ref(false)
+const gpkgLayers = ref([]), gpkgLayer = ref('')   // GeoPackage with several feature layers
 
 const tableName = computed(() => {
   const s = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50)
@@ -27,15 +28,18 @@ const dateProblems = computed(() => {
   return features.value.filter(f => { const v = f.properties[c.name]; return v != null && v !== '' && toColumnValue(v, 'date') == null }).length
 })
 
-async function pick(f) {
+async function pick(f, layer = null) {
   if (!f) return
   err.value = ''; reading.value = true; file.value = f; features.value = []; columns.value = []
+  if (!layer) { gpkgLayers.value = []; gpkgLayer.value = '' }
   try {
-    const feats = await readFieldFile(f)
-    if (!feats.length) throw new Error('no field boundaries (polygons) found')
+    const feats = await readFieldFile(f, { layer })
+    gpkgLayers.value = feats.layers || []
+    gpkgLayer.value = feats.layer || ''
+    if (!feats.length) throw new Error(gpkgLayers.value.length > 1 ? 'no polygons in this layer; choose another layer' : 'no field boundaries (polygons) found')
     features.value = feats
     columns.value = buildColumns(feats)
-    name.value = name.value || f.name.replace(/\.\w+$/, '')
+    name.value = (layer ? '' : name.value) || (gpkgLayers.value.length > 1 ? gpkgLayer.value : f.name.replace(/\.\w+$/, ''))
     const names = columns.value.map(c => c.name)
     const byName = n => columns.value.find(c => c.name === n)?.column || ''
     idCol.value = byName(guessColumn(names, 'id'))
@@ -45,10 +49,11 @@ async function pick(f) {
     if (d) d.type = 'date'
   } catch (e) {
     err.value = `Could not read ${f.name}: ${e.message}`
-    file.value = null
+    if (!gpkgLayers.value.length) file.value = null
   } finally { reading.value = false }
 }
-function clear() { file.value = null; features.value = []; columns.value = []; err.value = '' }
+function clear() { file.value = null; features.value = []; columns.value = []; err.value = ''; gpkgLayers.value = []; gpkgLayer.value = '' }
+function onGpkgLayer(t) { name.value = ''; pick(file.value, t) }
 function onDateCol(v) {
   dateCol.value = v
   const c = columns.value.find(x => x.column === v)
@@ -102,7 +107,7 @@ const cellIn = 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-s
       >
         <UploadCloud class="mx-auto mb-2 h-8 w-8 text-slate-400" />
         <p class="font-medium text-slate-700">Drop a file here or choose one</p>
-        <p class="mb-3 mt-1 text-xs text-slate-500">Shapefile (.zip), GeoJSON, KML / KMZ, or CSV with a WKT column</p>
+        <p class="mb-3 mt-1 text-xs text-slate-500">GeoPackage, shapefile (.zip), GeoJSON, KML / KMZ, or CSV with a WKT column</p>
         <label :class="BTN_OUTLINE" class="cursor-pointer">Choose file
           <input type="file" class="hidden" :accept="ACCEPTED_FIELD_FILES" @change="pick($event.target.files?.[0])" />
         </label>
@@ -119,6 +124,12 @@ const cellIn = 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-s
         </div>
         <button class="rounded p-1 text-slate-500 hover:bg-slate-200" title="Remove file" :disabled="saving" @click="clear"><X class="h-4 w-4" /></button>
       </div>
+
+      <label v-if="gpkgLayers.length > 1" class="block text-slate-600">Layer in the GeoPackage
+        <select :value="gpkgLayer" :class="inCls" class="mt-1" :disabled="reading || saving" @change="onGpkgLayer($event.target.value)">
+          <option v-for="l in gpkgLayers" :key="l.table" :value="l.table">{{ l.label }} ({{ l.count }} {{ (l.geometryType || 'features').toLowerCase() }})</option>
+        </select>
+      </label>
 
       <template v-if="features.length">
         <div class="grid gap-3 sm:grid-cols-2">

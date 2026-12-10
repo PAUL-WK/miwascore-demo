@@ -123,7 +123,17 @@ For local development, put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `
 ## Using it
 
 1. **Upload layer.**
-   - Accepted files: a zipped shapefile, GeoJSON, KML/KMZ, or CSV with a WKT column.
+   - Accepted files:
+
+     | Format | File | Notes |
+     |---|---|---|
+     | GeoPackage | `.gpkg` | Any coordinate system; reprojected to EPSG:4326. If there are several layers, you pick one (polygon layers come first) |
+     | Shapefile | `.zip` containing `.shp`, `.shx`, `.dbf`, `.prj` | Reprojected using the `.prj` |
+     | GeoJSON | `.geojson` / `.json` | EPSG:4326 |
+     | KML / KMZ | `.kml` / `.kmz` | EPSG:4326 |
+     | CSV | `.csv` with a `wkt`, `geom`, `geometry`, `the_geom`, `shape` or `boundary` column | WKT text or PostGIS hex (pgAdmin export); `wkt` is used first; EPSG:4326 |
+
+     Only polygons and multipolygons are loaded. A pgAdmin export without an extension needs renaming to `.csv`.
    - Every column becomes a table column. You can rename columns, change their types, or untick ones you don't want stored, such as farmer names or phone numbers.
    - Choose the field ID, plant/ratoon date and crop cycle columns. The table is created as `lyr_<layer name>`.
 2. **New run.** Choose the layer, indices, dates, period and value per period, cloud screening, and whether to find harvests and seasons.
