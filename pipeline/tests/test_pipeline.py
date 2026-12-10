@@ -161,3 +161,17 @@ def test_cancelled_run(scenes_csv):
     worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
     assert store.run['status'] == 'CANCELLED'
     assert store.tables['indices'] == []
+
+
+def test_run_on_chosen_features_only(scenes_csv):
+    store = FakeStore(make_run(feature_gids=[2, 4]))   # fields B and D
+    worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
+    assert store.run['status'] == 'DONE'
+    assert {r['field_code'] for r in store.tables['field_status']} == {'B', 'D'}
+    assert {r['gid'] for r in store.tables['indices']} == {2, 4}
+
+
+def test_run_on_missing_features_fails(scenes_csv):
+    store = FakeStore(make_run(feature_gids=[99]))
+    worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
+    assert store.run['status'] == 'FAILED' and 'chosen features' in store.run['message']

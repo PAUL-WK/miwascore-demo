@@ -7,7 +7,10 @@ import { BTN_PRIMARY, BTN_OUTLINE } from '@/components/ui/styles.js'
 import { SAT_INDICES, PERIODS, STATS } from '@/utils/satelliteIndices.js'
 import { satelliteService } from '@/services/satelliteService.js'
 
-const props = defineProps({ layerId: { type: String, default: '' } })
+const props = defineProps({
+  layerId: { type: String, default: '' },
+  featureGids: { type: Array, default: null },   // only these rows, e.g. features just added
+})
 const emit = defineEmits(['close', 'created'])
 
 const today = new Date()
@@ -17,7 +20,8 @@ const threeYearsAgo = new Date(Date.UTC(today.getUTCFullYear() - 3, today.getUTC
 const layers = ref([]), loadingLayers = ref(true)
 const form = ref({
   layer_id: props.layerId,
-  name: '',
+  feature_gids: props.featureGids?.length ? [...props.featureGids] : null,
+  name: props.featureGids?.length ? `New features (${props.featureGids.length})` : '',
   indices: ['ndre', 'cire'],
   start_date: iso(threeYearsAgo),
   end_date: iso(today),
@@ -72,7 +76,7 @@ const inCls = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2
     <form class="space-y-4 text-sm" @submit.prevent="submit">
       <div class="grid gap-3 sm:grid-cols-2">
         <label class="block text-slate-600">Layer
-          <select v-model="form.layer_id" :class="inCls" :disabled="loadingLayers">
+          <select v-model="form.layer_id" :class="inCls" :disabled="loadingLayers || !!form.feature_gids">
             <option v-if="!layers.length" value="">{{ loadingLayers ? 'Loading…' : 'No layers yet' }}</option>
             <option v-for="l in layers" :key="l.id" :value="l.id">{{ l.name }} ({{ l.feature_count }} fields)</option>
           </select>
@@ -137,7 +141,8 @@ const inCls = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2
       </label>
 
       <p class="rounded-md bg-slate-50 px-3 py-2 text-slate-600">
-        {{ selected ? selected.feature_count : 0 }} fields over about {{ months }} months.
+        <template v-if="form.feature_gids">Only the {{ form.feature_gids.length }} feature{{ form.feature_gids.length === 1 ? '' : 's' }} just added (gid {{ form.feature_gids.length > 8 ? `${form.feature_gids[0]} to ${form.feature_gids[form.feature_gids.length - 1]}` : form.feature_gids.join(', ') }})</template>
+        <template v-else>{{ selected ? selected.feature_count : 0 }} fields</template> over about {{ months }} months.
         The run is queued and the worker picks it up within about 15 minutes.
       </p>
       <p v-if="err" class="rounded-md bg-red-50 px-3 py-2 text-red-700">{{ err }}</p>

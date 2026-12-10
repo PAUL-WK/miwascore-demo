@@ -120,16 +120,18 @@ begin
   return lyr;
 end $$;
 
--- Add features to a layer table. p_features: [{ "properties": { column: value }, "geometry": GeoJSON }]
--- Property keys are the table column names. Geometries are made valid and stored as MultiPolygon.
+-- Add features to a layer table: used for the first upload and to add more rows later
+-- (one or a few polygons, e.g. drawn while verifying). Returns the gids of the new rows.
+-- p_features: [{ "properties": { column: value }, "geometry": GeoJSON }]. Property keys are the
+-- table column names; unknown keys are ignored. Geometries are made valid and stored as MultiPolygon.
 create or replace function public.insert_layer_features(p_layer_id uuid, p_features jsonb)
-returns integer
+returns bigint[]
 language plpgsql security definer set search_path = public, extensions as $$
 declare
   lyr public.layers;
   cols text;
   scols text;
-  n int;
+  new_gids bigint[];
 begin
   select * into lyr from public.layers where id = p_layer_id;
   if not found then raise exception 'Layer not found'; end if;
@@ -140,17 +142,20 @@ begin
     from jsonb_array_elements(lyr.columns) x;
 
   execute format($q$
-    insert into public.%1$I (%2$s geom, area_ha)
-    select %3$s s.g, round((ST_Area(s.g::geography) / 10000)::numeric, 4)
-      from (
-        select r.*, ST_Multi(ST_CollectionExtract(ST_MakeValid(
-                 ST_SetSRID(ST_GeomFromGeoJSON(f->>'geometry'), 4326)), 3)) as g
-          from jsonb_array_elements($1) f
-          cross join lateral jsonb_populate_record(null::public.%1$I, coalesce(f->'properties', '{}'::jsonb)) r
-      ) s
-     where not ST_IsEmpty(s.g)
-  $q$, lyr.table_name, cols, scols) using p_features;
-  get diagnostics n = row_count;
+    with ins as (
+      insert into public.%1$I (%2$s geom, area_ha)
+      select %3$s s.g, round((ST_Area(s.g::geography) / 10000)::numeric, 4)
+        from (
+          select r.*, ST_Multi(ST_CollectionExtract(ST_MakeValid(
+                   ST_SetSRID(ST_GeomFromGeoJSON(f->>'geometry'), 4326)), 3)) as g
+            from jsonb_array_elements($1) f
+            cross join lateral jsonb_populate_record(null::public.%1$I, coalesce(f->'properties', '{}'::jsonb)) r
+        ) s
+       where not ST_IsEmpty(s.g)
+      returning gid
+    )
+    select coalesce(array_agg(gid order by gid), '{}') from ins
+  $q$, lyr.table_name, cols, scols) using p_features into new_gids;
 
   execute format($q$
     update public.layers l
@@ -160,7 +165,7 @@ begin
      where l.id = $1
   $q$, lyr.table_name) using p_layer_id;
 
-  return n;
+  return new_gids;
 end $$;
 
 -- The fields of a layer as the worker needs them (works with limit/offset through the API)
@@ -215,6 +220,7 @@ create table if not exists public.index_runs (
   id                  uuid primary key default gen_random_uuid(),
   run_no              bigint generated always as identity,
   layer_id            uuid not null references public.layers(id) on delete cascade,
+  feature_gids        bigint[],              -- only these rows of the layer; null = every row
   name                text,
   indices             text[] not null,       -- column names, e.g. {ndre, cire}
   start_date          date not null,

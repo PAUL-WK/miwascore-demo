@@ -188,7 +188,7 @@ const selCls = 'rounded-md border border-slate-300 bg-white px-3 py-2 text-sm fo
             <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <UiReadField label="Layer" :value="run.layers?.name" />
               <UiReadField label="Table" :value="run.layers?.table_name" />
-              <UiReadField label="Fields" :value="run.layers?.feature_count" />
+              <UiReadField label="Fields" :value="run.feature_gids ? `${run.feature_gids.length} of ${run.layers?.feature_count} (chosen features)` : run.layers?.feature_count" />
               <UiReadField label="Indices" :value="run.indices.map(i => indexInfo(i).label).join(', ')" />
               <UiReadField label="Harmonised as" :value="harmonizationLabel(run.period, run.stat)" />
               <UiReadField label="From" :value="fmtDate(run.start_date)" />

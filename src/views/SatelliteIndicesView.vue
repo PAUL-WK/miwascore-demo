@@ -2,7 +2,7 @@
 // Satellite indices: upload layers, queue index runs and follow their progress.
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { UploadCloud, PlayCircle, Eye, Download, RotateCcw, Ban, Trash2, LogOut, Table2 } from 'lucide-vue-next'
+import { UploadCloud, PlayCircle, Eye, Download, RotateCcw, Ban, Trash2, LogOut, Table2, PlusSquare } from 'lucide-vue-next'
 import UiPageHeader from '@/components/ui/UiPageHeader.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
 import UiSearch from '@/components/ui/UiSearch.vue'
@@ -13,6 +13,7 @@ import SupabaseGate from '@/components/satellite/SupabaseGate.vue'
 import UploadLayerModal from '@/components/satellite/UploadLayerModal.vue'
 import LayerDataModal from '@/components/satellite/LayerDataModal.vue'
 import NewRunModal from '@/components/satellite/NewRunModal.vue'
+import AddFeaturesModal from '@/components/satellite/AddFeaturesModal.vue'
 import { BTN_PRIMARY, BTN_OUTLINE } from '@/components/ui/styles.js'
 import { satelliteService, rowsToCsv, downloadText } from '@/services/satelliteService.js'
 import { harmonizationLabel, indexInfo, RUN_STATUS_TONE, SAT_INDEX_KEYS } from '@/utils/satelliteIndices.js'
@@ -25,7 +26,7 @@ const gate = ref(null)
 const tab = ref(route.query.tab === 'layers' ? 'layers' : 'runs')
 const runs = ref([]), layers = ref([]), loading = ref(false), err = ref('')
 const search = ref('')
-const showUpload = ref(false), showRun = ref(false), runForLayer = ref(''), viewLayer = ref(null)
+const showUpload = ref(false), showRun = ref(false), runForLayer = ref(''), runGids = ref(null), viewLayer = ref(null), addToLayer = ref(null)
 let timer = null
 
 const tabs = computed(() => [
@@ -101,14 +102,17 @@ const runOptions = r => [
 ]
 const layerOptions = l => [
   { label: 'View data', icon: Table2, onClick: () => { viewLayer.value = l } },
-  { label: 'New run', icon: PlayCircle, onClick: () => { runForLayer.value = l.id; showRun.value = true } },
+  { label: 'Add features', icon: PlusSquare, onClick: () => { addToLayer.value = l } },
+  { label: 'New run', icon: PlayCircle, onClick: () => { runForLayer.value = l.id; runGids.value = null; showRun.value = true } },
   { label: 'Delete', icon: Trash2, danger: true,
     onClick: () => confirm(`Delete layer "${l.name}"? Its table ${l.table_name}, its runs and their results will be removed.`) && act(satelliteService.dropLayer, l.id) },
 ]
 
 function onSaved() { showUpload.value = false; tab.value = 'layers'; load() }
-function onCreated() { showRun.value = false; tab.value = 'runs'; load() }
-function openNewRun() { runForLayer.value = ''; showRun.value = true }
+function onCreated() { showRun.value = false; runGids.value = null; tab.value = 'runs'; load() }
+function openNewRun() { runForLayer.value = ''; runGids.value = null; showRun.value = true }
+function onFeaturesAdded() { load() }
+function runAdded(gids) { runForLayer.value = addToLayer.value.id; runGids.value = gids; addToLayer.value = null; showRun.value = true }
 </script>
 
 <template>
@@ -141,7 +145,7 @@ function openNewRun() { runForLayer.value = ''; showRun.value = true }
           </template>
           <template #cell-layer="{ row }">
             <span class="whitespace-nowrap">{{ row.layers?.name || '—' }}</span>
-            <span class="ml-1 text-xs text-slate-500">({{ row.layers?.feature_count ?? 0 }})</span>
+            <span class="ml-1 text-xs text-slate-500">({{ row.feature_gids ? `${row.feature_gids.length} of ${row.layers?.feature_count ?? 0}` : row.layers?.feature_count ?? 0 }})</span>
           </template>
           <template #cell-indices="{ row }">
             <div class="flex flex-wrap gap-1"><UiStatusPill v-for="i in row.indices" :key="i" tone="blue" :label="indexInfo(i).label" /></div>
@@ -170,7 +174,8 @@ function openNewRun() { runForLayer.value = ''; showRun.value = true }
         </UiDataTable>
 
         <UploadLayerModal v-if="showUpload" @close="showUpload = false" @saved="onSaved" />
-        <NewRunModal v-if="showRun" :layer-id="runForLayer" @close="showRun = false" @created="onCreated" />
+        <NewRunModal v-if="showRun" :layer-id="runForLayer" :feature-gids="runGids" @close="showRun = false; runGids = null" @created="onCreated" />
+        <AddFeaturesModal v-if="addToLayer" :layer="addToLayer" @close="addToLayer = null" @added="onFeaturesAdded" @run="runAdded" />
         <LayerDataModal v-if="viewLayer" :layer="viewLayer" @close="viewLayer = null" />
       </template>
     </SupabaseGate>

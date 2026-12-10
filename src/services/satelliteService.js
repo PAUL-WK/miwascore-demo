@@ -52,7 +52,7 @@ export const satelliteService = {
       let done = 0
       for (let i = 0; i < features.length; i += 300) {
         const batch = features.slice(i, i + 300)
-        done += check(await supabase.rpc('insert_layer_features', { p_layer_id: layer.id, p_features: batch }))
+        done += check(await supabase.rpc('insert_layer_features', { p_layer_id: layer.id, p_features: batch })).length
         onProgress?.(Math.min(1, (i + batch.length) / features.length))
       }
       return { ...layer, feature_count: done }
@@ -60,6 +60,20 @@ export const satelliteService = {
       await supabase.rpc('drop_layer', { p_layer_id: layer.id })   // don't leave a half-loaded table
       throw e
     }
+  },
+  // Append features to an existing layer table; returns the gids of the new rows
+  async addFeatures(layerId, features, onProgress) {
+    const gids = []
+    for (let i = 0; i < features.length; i += 300) {
+      const batch = features.slice(i, i + 300)
+      gids.push(...check(await supabase.rpc('insert_layer_features', { p_layer_id: layerId, p_features: batch })))
+      onProgress?.(Math.min(1, (i + batch.length) / features.length))
+    }
+    return gids
+  },
+  // gid, field_code, geometry (GeoJSON) of every row, e.g. to show the layer on a map
+  async layerGeometries(layerId) {
+    return fetchAll(() => supabase.rpc('layer_fields', { p_layer_id: layerId }))
   },
   async dropLayer(id) {
     check(await supabase.rpc('drop_layer', { p_layer_id: id }))
@@ -80,7 +94,7 @@ export const satelliteService = {
     return check(await supabase.from('index_runs').insert(run).select().single())
   },
   async runAgain(run) {
-    const keep = ['layer_id', 'name', 'indices', 'start_date', 'end_date', 'period', 'stat',
+    const keep = ['layer_id', 'feature_gids', 'name', 'indices', 'start_date', 'end_date', 'period', 'stat',
                   'cloud_threshold', 'min_clear_fraction', 'detect_seasons']
     return this.createRun(Object.fromEntries(keep.map(k => [k, run[k]])))
   },

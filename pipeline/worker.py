@@ -97,8 +97,12 @@ def process_run(store, run, ee=None, scenes_csv=None, today=None):
         run['indices_used'] = indices
 
         fields = store.get_fields(run['layer_id'])
+        if run.get('feature_gids'):   # a run on chosen rows only, e.g. polygons just added
+            wanted = {int(g) for g in run['feature_gids']}
+            fields = [f for f in fields if int(f['gid']) in wanted]
         if not fields:
-            raise ValueError('The layer has no fields.')
+            raise ValueError('The layer has no fields.' if not run.get('feature_gids')
+                             else 'None of the chosen features are in the layer any more.')
         store.update_run(run_id, progress=5, message=f'Reading Sentinel-2 for {len(fields)} fields')
 
         if scenes_csv:

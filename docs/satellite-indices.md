@@ -29,7 +29,7 @@ run ─────► index_runs ───────────────�
 |---|---|---|
 | `layers` | uploaded layer | name, table_name, source_file, feature_count, bbox, columns (source name, table column, type), field_id_column, plant_date_column, crop_cycle_column |
 | `lyr_<name>` | feature in that upload | gid, *every kept column from the file with its own type*, geom (MultiPolygon, EPSG:4326, spatial index), area_ha |
-| `index_runs` | run | layer_id, indices, start_date, end_date, period (month/week/scene), stat (mean/median/max), cloud settings, detect_seasons, status, progress |
+| `index_runs` | run | layer_id, feature_gids (only these rows; empty = all), indices, start_date, end_date, period (month/week/scene), stat (mean/median/max), cloud settings, detect_seasons, status, progress |
 | `indices` | field × clear scene | run_id, layer_id, gid, scene_date, satellite, clear_pixels, field_pixels, clear_fraction, ndre, cire, cigreen, cvi, ndvi, evi, ndmi |
 | `indices_harmonized` | field × period | run_id, layer_id, gid, period, stat, period_start, n_scenes, clear_fraction, ndre, cire, … |
 | `harvest_events` | harvest found | gid, field_code, harvest_date, window_start, window_end, ndre_before, ndre_after |
@@ -45,7 +45,7 @@ The browser can't create tables, so these do it. They check column names and typ
 | Function | What it does |
 |---|---|
 | `create_layer(name, source_file, geometry_type, columns, field_id_column, plant_date_column, crop_cycle_column)` | Creates `lyr_<name>` with the given columns, a spatial index and access rules, and registers it in `layers`. If the name is taken, it adds `_2`, `_3`, … |
-| `insert_layer_features(layer_id, features)` | Loads GeoJSON features. Geometries are made valid and stored as MultiPolygon, and `area_ha` is computed. |
+| `insert_layer_features(layer_id, features)` | Loads GeoJSON features into the table, for the first upload and when adding features later. Geometries are made valid and stored as MultiPolygon, `area_ha` is computed, and the new rows' `gid`s are returned. |
 | `layer_fields(layer_id)` | gid, field code, plant date, crop cycle and geometry: what the worker needs. |
 | `layer_rows(layer_id, limit, offset)` | A page of the table's rows without geometry, for the app's View data. |
 | `drop_layer(layer_id)` | Drops the table and removes its runs and results. |
@@ -136,9 +136,14 @@ For local development, put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `
      Only polygons and multipolygons are loaded. A pgAdmin export without an extension needs renaming to `.csv`.
    - Every column becomes a table column. You can rename columns, change their types, or untick ones you don't want stored, such as farmer names or phone numbers.
    - Choose the field ID, plant/ratoon date and crop cycle columns. The table is created as `lyr_<layer name>`.
-2. **New run.** Choose the layer, indices, dates, period and value per period, cloud screening, and whether to find harvests and seasons.
-3. **Wait for the worker.** It picks queued runs up within about 15 minutes. To start sooner, run **Satellite index runs** from the Actions tab.
-4. **Read the results.**
+2. **Add features later (optional).** On a layer, choose **Options → Add features** to append rows to its table, e.g. a field you are verifying:
+   - **Upload file:** any accepted format. The file's columns are matched to the table's columns by name, and you can change the match. Columns the table doesn't have are not stored.
+   - **Draw on map:** the layer's fields are shown for reference. Draw one or more polygons and fill in their values in the form below the map. Corners can be dragged to adjust a shape.
+
+   New rows get the next `gid`s. Earlier runs don't include them. After adding, **Run indices for these** queues a run on just the new rows (`index_runs.feature_gids`). A whole-layer run uses every row in the table when the worker starts it.
+3. **New run.** Choose the layer, indices, dates, period and value per period, cloud screening, and whether to find harvests and seasons.
+4. **Wait for the worker.** It picks queued runs up within about 15 minutes. To start sooner, run **Satellite index runs** from the Actions tab.
+5. **Read the results.**
    - **Summary:** overall counts and progress.
    - **Fields:** reads `field_status`.
    - **Trend:** reads `indices_harmonized`, `harvest_events` and `crop_seasons`.
