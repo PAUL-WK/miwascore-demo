@@ -40,7 +40,7 @@ def longest_run(mask):
     return best
 
 
-def weekly_series(scenes, start, end, col='NDRE'):
+def weekly_series(scenes, start, end, col='ndre'):
     weeks = pd.date_range(pd.Timestamp(start).to_period('W-SUN').start_time,
                           pd.Timestamp(end).to_period('W-SUN').start_time, freq='W-MON')
     s = scenes.set_index('date')[col]
@@ -86,8 +86,8 @@ def detect_harvests(ws, raw):
             'harvest_date': (w0 + (w1 - w0) / 2).normalize(),
             'window_start': w0.normalize(), 'window_end': w1.normalize(),
             'window_days': int((w1 - w0).days),
-            'index_before': round(float(hi), 4),
-            'index_after': round(float(np.nanmin(tail)), 4) if np.any(~np.isnan(tail)) else None,
+            'ndre_before': round(float(hi), 4),
+            'ndre_after': round(float(np.nanmin(tail)), 4) if np.any(~np.isnan(tail)) else None,
         })
         last_t = t
     return events
@@ -137,9 +137,9 @@ def check_date(ws, raw, d, cyc, harvests, today):
 
 
 def analyse_field(scenes, plant_date, crop_cycle, start, end, today=None):
-    """scenes: one field's cleaned scenes with 'date' and 'NDRE'.
+    """scenes: one field's cleaned scenes with 'date' and 'ndre'.
 
-    Returns (summary dict, list of harvest dicts).
+    Returns (status dict, list of harvest dicts, list of season dicts).
     """
     today = pd.Timestamp(today or pd.Timestamp.today()).normalize()
     today = min(today, pd.Timestamp(end))
@@ -148,10 +148,10 @@ def analyse_field(scenes, plant_date, crop_cycle, start, end, today=None):
 
     if scenes.empty:
         return {'date_check': 'no data', 'cane_confidence': 'low', 'stage': 'not cane-like',
-                'harvests_detected': 0, 'harvests_after_record': 0}, []
+                'harvests_detected': 0, 'harvests_after_record': 0}, [], []
 
     ws = weekly_series(scenes, start, end)
-    raw = scenes.set_index('date')['NDRE'].dropna()
+    raw = scenes.set_index('date')['ndre'].dropna()
     harvests = detect_harvests(ws, raw)
     date_check = check_date(ws, raw, d, cyc, harvests, today)
 
@@ -165,6 +165,21 @@ def analyse_field(scenes, plant_date, crop_cycle, start, end, today=None):
         mn, ty, mx = PLANT_MONTHS if n_now == 0 else RATOON_MONTHS
         exp = tuple((cur_start + pd.DateOffset(months=m)).normalize() for m in (mn, ty, mx))
         stage = 'growing' if today < exp[0] else ('harvest due' if today <= exp[2] else 'overdue')
+
+    season_rows = []
+    for i, s0 in enumerate(season_starts):
+        s1 = season_starts[i + 1] if i + 1 < len(season_starts) else None
+        seg = ws['smooth'][(ws.index >= s0) & (ws.index < (s1 if s1 is not None else today))]
+        season_rows.append({
+            'season_no': i + 1,
+            'crop_cycle': cycle_label(cyc + i) if cyc is not None else None,
+            'start_date': s0.normalize(),
+            'end_date': s1.normalize() if s1 is not None else None,
+            'status': 'harvested' if s1 is not None else 'current',
+            'length_months': round(((s1 if s1 is not None else today) - s0).days / 30.44, 1),
+            'peak_ndre': round(float(seg.max()), 4) if seg.notna().any() else None,
+            'weeks_full_canopy': int((seg >= HIGH).sum()),
+        })
 
     plateau = longest_run((ws['smooth'] >= HIGH - GAP / 3).fillna(False).values)
     young = d is not None and (today - d).days < 240
@@ -189,7 +204,6 @@ def analyse_field(scenes, plant_date, crop_cycle, start, end, today=None):
         'expected_harvest_typical': exp[1],
         'expected_harvest_to': exp[2],
         'cane_confidence': conf,
-        'details': {'longest_canopy_weeks': plateau,
-                    'clear_weeks_pct': round(100 * ws['weekly'].notna().mean(), 1)},
+        'longest_canopy_weeks': plateau,
     }
-    return summary, harvests
+    return summary, harvests, season_rows

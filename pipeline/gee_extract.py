@@ -31,7 +31,9 @@ def _scene_table(ee, fc, indices, start, end, cloud_threshold, max_scene_cloud):
         out = [r.expression(INDICES[n]['expr'], band_map).rename(n) for n in indices]
         stack = ee.Image.cat(out).updateMask(clear)
         # PX counts every pixel in the field, cloud or not, to get the clear share
-        return stack.addBands(ee.Image(1).rename('PX')).set('system:time_start', img.get('system:time_start'))
+        return (stack.addBands(ee.Image(1).rename('PX'))
+                .set('system:time_start', img.get('system:time_start'))
+                .set('satellite', img.get('SPACECRAFT_NAME')))
 
     col = (ee.ImageCollection(S2)
            .filterBounds(fc.geometry())
@@ -45,11 +47,12 @@ def _scene_table(ee, fc, indices, start, end, cloud_threshold, max_scene_cloud):
 
     def per_image(img):
         date = img.date().format('YYYY-MM-dd')
+        sat = img.get('satellite')
         stats = img.reduceRegions(collection=fc, reducer=reducer, scale=10, tileScale=4)
         stats = stats.filter(ee.Filter.notNull([f'{first}_mean']))
 
         def to_row(f):
-            props = {'fid': f.get('fid'), 'date': date,
+            props = {'gid': f.get('gid'), 'date': date, 'satellite': sat,
                      'clear_pixels': f.get(f'{first}_count'), 'field_pixels': f.get('PX_count')}
             for n in indices:
                 props[n] = f.get(f'{n}_mean')
@@ -62,9 +65,9 @@ def _scene_table(ee, fc, indices, start, end, cloud_threshold, max_scene_cloud):
 
 def extract_scenes(ee, fields, indices, start, end, cloud_threshold=0.6, max_scene_cloud=85,
                    chunk_size=40, on_progress=None, should_stop=None):
-    """Return a DataFrame: field_id, date, <indices...>, clear_pixels, field_pixels.
+    """Return a DataFrame: gid, date, satellite, <indices...>, clear_pixels, field_pixels.
 
-    fields: list of dicts with 'id' and 'geometry' (GeoJSON).
+    fields: list of dicts with 'gid' and 'geometry' (GeoJSON).
     The work is split into chunks of fields and calendar years so each Earth
     Engine request stays well inside its limits.
     """
@@ -74,7 +77,7 @@ def extract_scenes(ee, fields, indices, start, end, cloud_threshold=0.6, max_sce
     frames, done = [], 0
 
     for chunk in chunks:
-        fc = ee.FeatureCollection([ee.Feature(ee.Geometry(f['geometry']), {'fid': str(f['id'])}) for f in chunk])
+        fc = ee.FeatureCollection([ee.Feature(ee.Geometry(f['geometry']), {'gid': int(f['gid'])}) for f in chunk])
         for y in years:
             if should_stop and should_stop():
                 raise InterruptedError('Run was cancelled')
@@ -92,9 +95,9 @@ def extract_scenes(ee, fields, indices, start, end, cloud_threshold=0.6, max_sce
                 on_progress(done / total)
             log.info('chunk %d/%d: %d rows', done, total, len(df))
 
-    cols = ['field_id', 'date', *indices, 'clear_pixels', 'field_pixels']
+    cols = ['gid', 'date', 'satellite', *indices, 'clear_pixels', 'field_pixels']
     if not frames:
         return pd.DataFrame(columns=cols)
-    out = pd.concat(frames, ignore_index=True).rename(columns={'fid': 'field_id'})
+    out = pd.concat(frames, ignore_index=True)
     out['date'] = pd.to_datetime(out['date'])
     return out[cols]

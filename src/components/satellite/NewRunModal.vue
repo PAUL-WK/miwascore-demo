@@ -1,27 +1,28 @@
 <script setup>
-// Queue a satellite index run: field set, indices, period and aggregation.
+// Queue a satellite index run: layer, indices, period and how to harmonise the values.
 import { ref, computed, onMounted } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 import UiModal from '@/components/ui/UiModal.vue'
 import { BTN_PRIMARY, BTN_OUTLINE } from '@/components/ui/styles.js'
-import { SAT_INDICES, AGGREGATIONS } from '@/utils/satelliteIndices.js'
+import { SAT_INDICES, PERIODS, STATS } from '@/utils/satelliteIndices.js'
 import { satelliteService } from '@/services/satelliteService.js'
 
-const props = defineProps({ fieldSetId: { type: String, default: '' } })
+const props = defineProps({ layerId: { type: String, default: '' } })
 const emit = defineEmits(['close', 'created'])
 
 const today = new Date()
 const iso = d => d.toISOString().slice(0, 10)
 const threeYearsAgo = new Date(Date.UTC(today.getUTCFullYear() - 3, today.getUTCMonth(), 1))
 
-const sets = ref([]), loadingSets = ref(true)
+const layers = ref([]), loadingLayers = ref(true)
 const form = ref({
-  field_set_id: props.fieldSetId,
+  layer_id: props.layerId,
   name: '',
-  indices: ['NDRE', 'CIre'],
+  indices: ['ndre', 'cire'],
   start_date: iso(threeYearsAgo),
   end_date: iso(today),
-  aggregation: 'monthly_mean',
+  period: 'month',
+  stat: 'mean',
   cloud_threshold: 0.6,
   min_clear_fraction: 0.7,
   detect_seasons: true,
@@ -30,18 +31,18 @@ const saving = ref(false), err = ref('')
 
 onMounted(async () => {
   try {
-    sets.value = await satelliteService.listFieldSets()
-    if (!form.value.field_set_id && sets.value.length) form.value.field_set_id = sets.value[0].id
+    layers.value = await satelliteService.listLayers()
+    if (!form.value.layer_id && layers.value.length) form.value.layer_id = layers.value[0].id
   } catch (e) { err.value = e.message }
-  finally { loadingSets.value = false }
+  finally { loadingLayers.value = false }
 })
 
 const months = computed(() => {
   const s = new Date(form.value.start_date), e = new Date(form.value.end_date)
   return isNaN(s) || isNaN(e) ? 0 : Math.max(0, (e.getFullYear() - s.getFullYear()) * 12 + e.getMonth() - s.getMonth())
 })
-const ndreAdded = computed(() => form.value.detect_seasons && !form.value.indices.includes('NDRE'))
-const selectedSet = computed(() => sets.value.find(s => s.id === form.value.field_set_id))
+const ndreAdded = computed(() => form.value.detect_seasons && !form.value.indices.includes('ndre'))
+const selected = computed(() => layers.value.find(l => l.id === form.value.layer_id))
 
 function toggle(k) {
   const i = form.value.indices.indexOf(k)
@@ -51,13 +52,14 @@ function toggle(k) {
 async function submit() {
   err.value = ''
   const f = form.value
-  if (!f.field_set_id) return (err.value = 'Choose a field set.')
+  if (!f.layer_id) return (err.value = 'Choose a layer.')
   if (!f.indices.length) return (err.value = 'Choose at least one index.')
   if (!(f.end_date > f.start_date)) return (err.value = 'The end date must be after the start date.')
   if (f.start_date < '2017-04-01') return (err.value = 'Sentinel-2 surface reflectance with cloud scores starts in 2017. Choose a later start date.')
   saving.value = true
   try {
-    const run = await satelliteService.createRun({ ...f, name: f.name.trim() || null, indices: [...f.indices] })
+    const run = await satelliteService.createRun({ ...f, name: f.name.trim() || null, indices: [...f.indices],
+      stat: f.period === 'scene' ? 'mean' : f.stat })
     emit('created', run)
   } catch (e) { err.value = e.message }
   finally { saving.value = false }
@@ -69,10 +71,10 @@ const inCls = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2
   <UiModal title="New run" width="max-w-2xl" @close="emit('close')">
     <form class="space-y-4 text-sm" @submit.prevent="submit">
       <div class="grid gap-3 sm:grid-cols-2">
-        <label class="block text-slate-600">Field set
-          <select v-model="form.field_set_id" :class="inCls" :disabled="loadingSets">
-            <option v-if="!sets.length" value="">{{ loadingSets ? 'Loading…' : 'No field sets yet' }}</option>
-            <option v-for="s in sets" :key="s.id" :value="s.id">{{ s.name }} ({{ s.field_count }} fields)</option>
+        <label class="block text-slate-600">Layer
+          <select v-model="form.layer_id" :class="inCls" :disabled="loadingLayers">
+            <option v-if="!layers.length" value="">{{ loadingLayers ? 'Loading…' : 'No layers yet' }}</option>
+            <option v-for="l in layers" :key="l.id" :value="l.id">{{ l.name }} ({{ l.feature_count }} fields)</option>
           </select>
         </label>
         <label class="block text-slate-600">Run name (optional)
@@ -93,19 +95,25 @@ const inCls = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2
         </div>
       </fieldset>
 
-      <div class="grid gap-3 sm:grid-cols-3">
+      <div class="grid gap-3 sm:grid-cols-4">
         <label class="block text-slate-600">From
           <input v-model="form.start_date" type="date" :class="inCls" min="2017-04-01" />
         </label>
         <label class="block text-slate-600">To
           <input v-model="form.end_date" type="date" :class="inCls" />
         </label>
-        <label class="block text-slate-600">Aggregation
-          <select v-model="form.aggregation" :class="inCls">
-            <option v-for="a in AGGREGATIONS" :key="a.value" :value="a.value">{{ a.label }}</option>
+        <label class="block text-slate-600">Period
+          <select v-model="form.period" :class="inCls">
+            <option v-for="p in PERIODS" :key="p.value" :value="p.value">{{ p.label }}</option>
+          </select>
+        </label>
+        <label class="block text-slate-600">Value per period
+          <select v-model="form.stat" :class="inCls" :disabled="form.period === 'scene'">
+            <option v-for="s in STATS" :key="s.value" :value="s.value">{{ s.label }}</option>
           </select>
         </label>
       </div>
+      <p class="-mt-2 text-xs text-slate-500">Every clear scene is saved to the indices table. The period and value set how they are combined in indices_harmonized, which the graphs use.</p>
 
       <div class="grid gap-3 sm:grid-cols-2">
         <label class="block text-slate-600">Cloud screening
@@ -129,7 +137,7 @@ const inCls = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2
       </label>
 
       <p class="rounded-md bg-slate-50 px-3 py-2 text-slate-600">
-        {{ selectedSet ? selectedSet.field_count : 0 }} fields over about {{ months }} months.
+        {{ selected ? selected.feature_count : 0 }} fields over about {{ months }} months.
         The run is queued and the worker picks it up within about 15 minutes.
       </p>
       <p v-if="err" class="rounded-md bg-red-50 px-3 py-2 text-red-700">{{ err }}</p>
@@ -137,7 +145,7 @@ const inCls = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2
 
     <template #footer>
       <button :class="BTN_OUTLINE" :disabled="saving" @click="emit('close')">Cancel</button>
-      <button :class="BTN_PRIMARY" :disabled="saving || !sets.length" @click="submit">
+      <button :class="BTN_PRIMARY" :disabled="saving || !layers.length" @click="submit">
         <Loader2 v-if="saving" class="h-4 w-4 animate-spin" /> Queue run
       </button>
     </template>

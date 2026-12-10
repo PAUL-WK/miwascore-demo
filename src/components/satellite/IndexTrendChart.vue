@@ -8,7 +8,7 @@ import { indexInfo } from '@/utils/satelliteIndices.js'
 Chart.register(...registerables)
 
 const props = defineProps({
-  values: { type: Array, default: () => [] },     // [{ period_start, values: {NDRE: …} }]
+  values: { type: Array, default: () => [] },     // indices_harmonized rows: { period_start, ndre, cire, … }
   indices: { type: Array, default: () => [] },
   monthly: { type: Boolean, default: true },
   recordedDate: { type: String, default: null },
@@ -65,7 +65,7 @@ function draw() {
   const axisId = ax => (axes.length > 1 && ax === 'ci' ? 'y1' : 'y')
   const datasets = props.indices.map((ix, n) => ({
     label: indexInfo(ix).label,
-    data: props.values.map(v => v.values?.[ix] ?? null),
+    data: props.values.map(v => v[ix] ?? null),
     borderColor: COLORS[n % COLORS.length],
     backgroundColor: COLORS[n % COLORS.length],
     yAxisID: axisId(indexInfo(ix).axis),

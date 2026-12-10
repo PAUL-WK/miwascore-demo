@@ -38,7 +38,7 @@ def test_claim_only_if_still_queued():
     s, calls = make_store([FakeResponse(200, [run]), FakeResponse(200, [{**run, 'status': 'RUNNING'}])])
     got = s.claim_next_run()
     assert got['status'] == 'RUNNING'
-    assert 'status=eq.QUEUED' in calls[1]['url'] and calls[1]['method'] == 'PATCH'
+    assert '/index_runs?' in calls[1]['url'] and 'status=eq.QUEUED' in calls[1]['url'] and calls[1]['method'] == 'PATCH'
     assert json.loads(calls[1]['data'])['status'] == 'RUNNING'
 
 
@@ -49,17 +49,19 @@ def test_claim_lost_to_other_worker():
 
 def test_insert_batches_and_serialises():
     s, calls = make_store([])
-    rows = [{'period_start': pd.Timestamp('2024-01-01'), 'values': {'NDRE': float('nan'), 'CIre': 2.5}}] * 2500
-    assert s.insert('sat_values', rows, batch=1000) == 2500
+    rows = [{'period_start': pd.Timestamp('2024-01-01'), 'ndre': float('nan'), 'cire': 2.5}] * 2500
+    assert s.insert('indices_harmonized', rows, batch=1000) == 2500
     assert [len(json.loads(c['data'])) for c in calls] == [1000, 1000, 500]
     first = json.loads(calls[0]['data'])[0]
-    assert first == {'period_start': '2024-01-01', 'values': {'NDRE': None, 'CIre': 2.5}}
+    assert first == {'period_start': '2024-01-01', 'ndre': None, 'cire': 2.5}
 
 
 def test_get_fields_pages():
-    page1 = [{'id': str(i)} for i in range(1000)]
-    s, calls = make_store([FakeResponse(200, page1), FakeResponse(200, [{'id': 'x'}])])
-    assert len(s.get_fields('fs')) == 1001
+    page1 = [{'gid': i} for i in range(1000)]
+    s, calls = make_store([FakeResponse(200, page1), FakeResponse(200, [{'gid': 1001}])])
+    assert len(s.get_fields('layer-1')) == 1001
+    assert calls[0]['method'] == 'POST' and '/rpc/layer_fields?' in calls[0]['url']
+    assert json.loads(calls[0]['data']) == {'p_layer_id': 'layer-1'}
     assert 'offset=1000' in calls[1]['url']
 
 

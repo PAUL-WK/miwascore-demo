@@ -38,9 +38,9 @@ jobs:
         id: queue
         if: steps.setup.outputs.ready == 'true'
         run: |
-          resp=$(curl -sS -f "$SUPABASE_URL/rest/v1/sat_runs?status=eq.QUEUED&select=id&limit=1" \
+          resp=$(curl -sS -f "$SUPABASE_URL/rest/v1/index_runs?status=eq.QUEUED&select=id&limit=1" \
                    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY") \
-            || { echo "::error::Could not read sat_runs from Supabase. Check SUPABASE_URL, the service-role key and that the migration has been run."; exit 1; }
+            || { echo "::error::Could not read index_runs from Supabase. Check SUPABASE_URL, the service-role key and that the migration has been run."; exit 1; }
           n=$(echo "$resp" | grep -c '"id"' || true)
           echo "Queued runs: $n"
           echo "queued=$n" >> "$GITHUB_OUTPUT"

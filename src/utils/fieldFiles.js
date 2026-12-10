@@ -136,3 +136,56 @@ export function toIsoDate(v) {
   const d = new Date(s)
   return isNaN(d) ? null : d.toISOString().slice(0, 10)
 }
+
+// ── Turning file columns into table columns ─────────────────────────────────
+const RESERVED = ['gid', 'geom', 'area_ha', 'created_at']
+
+// Postgres-safe column name: lower case, letters/digits/underscore, max 63 characters
+export function safeColumnName(name, taken = new Set()) {
+  let c = String(name || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  if (!c) c = 'column'
+  if (/^[0-9]/.test(c)) c = `c_${c}`
+  if (RESERVED.includes(c)) c = `${c}_src`
+  c = c.slice(0, 55)
+  let out = c, n = 2
+  while (taken.has(out)) out = `${c}_${n++}`
+  taken.add(out)
+  return out
+}
+
+const isNum = v => typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(v.trim()))
+const isBool = v => typeof v === 'boolean' || (typeof v === 'string' && /^(true|false)$/i.test(v.trim()))
+const isDate = v => v instanceof Date || (typeof v === 'string' && /^(\d{4}-\d{2}-\d{2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4})/.test(v.trim()) && toIsoDate(v) !== null)
+
+// Guess a column type from its values (text unless every non-empty value fits)
+export function guessType(values) {
+  const vals = values.filter(v => v !== null && v !== undefined && v !== '')
+  if (!vals.length) return 'text'
+  if (vals.every(isBool)) return 'boolean'
+  if (vals.every(isNum)) return 'numeric'
+  if (vals.every(isDate)) return 'date'
+  return 'text'
+}
+
+// One entry per source column: { name, column, type, include }
+export function buildColumns(features) {
+  const names = []
+  const seen = new Set()
+  features.forEach(f => Object.keys(f.properties || {}).forEach(k => { if (!seen.has(k)) { seen.add(k); names.push(k) } }))
+  const taken = new Set()
+  return names.map(name => ({
+    name,
+    column: safeColumnName(name, taken),
+    type: guessType(features.slice(0, 2000).map(f => f.properties?.[name])),
+    include: true,
+  }))
+}
+
+// Value in the right form for the column type (null when it can't be converted)
+export function toColumnValue(v, type) {
+  if (v === null || v === undefined || v === '') return null
+  if (type === 'numeric') { const n = Number(String(v).trim()); return isFinite(n) ? n : null }
+  if (type === 'boolean') return typeof v === 'boolean' ? v : /^true$/i.test(String(v).trim()) ? true : /^false$/i.test(String(v).trim()) ? false : null
+  if (type === 'date') return toIsoDate(v)
+  return v instanceof Date ? toIsoDate(v) : String(v)
+}

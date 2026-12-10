@@ -1,4 +1,4 @@
-// Field sets, satellite index runs and their results, stored in Supabase.
+// Layers, index runs and their results, stored in Supabase.
 import { supabase } from './supabase.js'
 
 const PAGE = 1000
@@ -8,7 +8,7 @@ function check({ data, error }) {
   return data
 }
 
-// PostgREST returns at most 1000 rows per request, so read in pages
+// The API returns at most 1000 rows per request, so read in pages
 async function fetchAll(build) {
   const out = []
   for (let from = 0; ; from += PAGE) {
@@ -33,80 +33,91 @@ export const satelliteService = {
     return supabase.auth.onAuthStateChange((_e, session) => cb(session)).data.subscription
   },
 
-  // -- field sets --------------------------------------------------------------
-  async listFieldSets() {
-    return check(await supabase.from('field_sets').select('*').order('created_at', { ascending: false }))
+  // -- layers ------------------------------------------------------------------
+  async listLayers() {
+    return check(await supabase.from('layers').select('*').order('created_at', { ascending: false }))
   },
-  async createFieldSet(meta, features, onProgress) {
-    const set = check(await supabase.from('field_sets').insert(meta).select().single())
+  // Creates the lyr_ table (all chosen columns), then loads the features in batches
+  async createLayer(meta, columns, features, onProgress) {
+    const layer = check(await supabase.rpc('create_layer', {
+      p_name: meta.name,
+      p_source_file: meta.sourceFile,
+      p_geometry_type: meta.geometryType,
+      p_columns: columns,
+      p_field_id_column: meta.fieldIdColumn || null,
+      p_plant_date_column: meta.plantDateColumn || null,
+      p_crop_cycle_column: meta.cropCycleColumn || null,
+    }))
     try {
-      for (let i = 0; i < features.length; i += 500) {
-        const rows = features.slice(i, i + 500).map(f => ({ ...f, field_set_id: set.id }))
-        check(await supabase.from('sat_fields').insert(rows))
-        onProgress?.(Math.min(1, (i + rows.length) / features.length))
+      let done = 0
+      for (let i = 0; i < features.length; i += 300) {
+        const batch = features.slice(i, i + 300)
+        done += check(await supabase.rpc('insert_layer_features', { p_layer_id: layer.id, p_features: batch }))
+        onProgress?.(Math.min(1, (i + batch.length) / features.length))
       }
+      return { ...layer, feature_count: done }
     } catch (e) {
-      await supabase.from('field_sets').delete().eq('id', set.id)   // don't leave a half-saved set
+      await supabase.rpc('drop_layer', { p_layer_id: layer.id })   // don't leave a half-loaded table
       throw e
     }
-    return set
   },
-  async deleteFieldSet(id) {
-    check(await supabase.from('field_sets').delete().eq('id', id))
+  async dropLayer(id) {
+    check(await supabase.rpc('drop_layer', { p_layer_id: id }))
+  },
+  async layerRows(id, limit = 50, offset = 0) {
+    return check(await supabase.rpc('layer_rows', { p_layer_id: id, p_limit: limit, p_offset: offset }))
   },
 
   // -- runs ------------------------------------------------------------------
   async listRuns() {
-    return check(await supabase.from('sat_runs')
-      .select('*, field_sets(name, field_count)').order('created_at', { ascending: false }))
+    return check(await supabase.from('index_runs')
+      .select('*, layers(name, table_name, feature_count)').order('created_at', { ascending: false }))
   },
   async getRun(id) {
-    return check(await supabase.from('sat_runs').select('*, field_sets(name, field_count)').eq('id', id).single())
+    return check(await supabase.from('index_runs').select('*, layers(name, table_name, feature_count)').eq('id', id).single())
   },
   async createRun(run) {
-    return check(await supabase.from('sat_runs').insert(run).select().single())
+    return check(await supabase.from('index_runs').insert(run).select().single())
   },
   async runAgain(run) {
-    const keep = ['field_set_id', 'name', 'indices', 'start_date', 'end_date', 'aggregation',
+    const keep = ['layer_id', 'name', 'indices', 'start_date', 'end_date', 'period', 'stat',
                   'cloud_threshold', 'min_clear_fraction', 'detect_seasons']
     return this.createRun(Object.fromEntries(keep.map(k => [k, run[k]])))
   },
   async cancelRun(id) {
-    check(await supabase.from('sat_runs').update({ status: 'CANCELLED', message: 'Cancelled by user' })
+    check(await supabase.from('index_runs').update({ status: 'CANCELLED', message: 'Cancelled by user' })
       .eq('id', id).in('status', ['QUEUED', 'RUNNING']))
   },
   async deleteRun(id) {
-    check(await supabase.from('sat_runs').delete().eq('id', id))
+    check(await supabase.from('index_runs').delete().eq('id', id))
   },
 
   // -- results -----------------------------------------------------------------
-  async getFieldSummaries(runId) {
-    return fetchAll(() => supabase.from('sat_field_summary')
-      .select('*, sat_fields(field_code, plant_date, crop_cycle, area_ha)')
-      .eq('run_id', runId).order('field_id'))
+  async fieldStatus(runId) {
+    return fetchAll(() => supabase.from('field_status').select('*').eq('run_id', runId).order('gid'))
   },
-  async getFieldValues(runId, fieldId) {
-    return fetchAll(() => supabase.from('sat_values')
-      .select('period_start, n_scenes, clear_fraction, values')
-      .eq('run_id', runId).eq('field_id', fieldId).order('period_start'))
+  async harmonized(runId, gid) {
+    return fetchAll(() => supabase.from('indices_harmonized').select('*').eq('run_id', runId).eq('gid', gid).order('period_start'))
   },
-  async getFieldHarvests(runId, fieldId) {
-    return check(await supabase.from('sat_harvests').select('*')
-      .eq('run_id', runId).eq('field_id', fieldId).order('harvest_date'))
+  async harvests(runId, gid) {
+    return check(await supabase.from('harvest_events').select('*').eq('run_id', runId).eq('gid', gid).order('harvest_date'))
   },
-  async getAllValues(runId) {
-    return fetchAll(() => supabase.from('sat_values')
-      .select('field_id, period_start, n_scenes, clear_fraction, values, sat_fields(field_code)')
-      .eq('run_id', runId).order('field_id').order('period_start'))
+  async seasons(runId, gid) {
+    return check(await supabase.from('crop_seasons').select('*').eq('run_id', runId).eq('gid', gid).order('season_no'))
+  },
+  async allHarmonized(runId) {
+    return fetchAll(() => supabase.from('indices_harmonized').select('*').eq('run_id', runId).order('gid').order('period_start'))
+  },
+  async allRaw(runId) {
+    return fetchAll(() => supabase.from('indices').select('*').eq('run_id', runId).order('gid').order('scene_date'))
   },
 }
 
-// One CSV row per field per period, one column per index
-export function valuesToCsv(rows, indices) {
+// CSV with the field code added from field_status, one column per index
+export function rowsToCsv(rows, codes, dateKey, extra, indices) {
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
-  const head = ['field_code', 'period_start', 'n_scenes', 'clear_fraction', ...indices]
-  const lines = rows.map(r => [r.sat_fields?.field_code, r.period_start, r.n_scenes, r.clear_fraction,
-    ...indices.map(i => r.values?.[i])].map(esc).join(','))
+  const head = ['gid', 'field_code', dateKey, ...extra, ...indices]
+  const lines = rows.map(r => [r.gid, codes[r.gid], r[dateKey], ...extra.map(k => r[k]), ...indices.map(i => r[i])].map(esc).join(','))
   return [head.join(','), ...lines].join('\n')
 }
 

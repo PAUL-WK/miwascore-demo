@@ -50,12 +50,15 @@ def make_scenes(seed=1, start='2022-07-01', end=TODAY):
                 continue
             n = (_cane(evp, t) if evp else _maize(t)) + rng.normal(0, 0.02)
             c = 7 * n - 0.2 + rng.normal(0, 0.1)
-            rows.append({'field_code': code, 'date': t, 'NDRE': n, 'CIre': c,
+            rows.append({'field_code': code, 'date': t, 'ndre': n, 'cire': c,
                          'clear_pixels': int(400 * rng.uniform(0.6, 1.0)), 'field_pixels': 400})
     return pd.DataFrame(rows)
 
 
 def fields_rows():
     sq = {'type': 'Polygon', 'coordinates': [[[34.5, 0.3], [34.501, 0.3], [34.501, 0.301], [34.5, 0.301], [34.5, 0.3]]]}
-    return [{'id': f'id-{c}', 'field_code': c, 'crop_cycle': cyc, 'plant_date': d, 'geometry': sq}
-            for c, cyc, d, _ in FIELDS]
+    return [{'gid': i + 1, 'field_code': c, 'crop_cycle': cyc, 'plant_date': d, 'area_ha': 1.2, 'geometry': sq}
+            for i, (c, cyc, d, _) in enumerate(FIELDS)]
+
+
+GID = {c: i + 1 for i, (c, *_rest) in enumerate(FIELDS)}

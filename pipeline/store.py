@@ -33,6 +33,9 @@ def _clean(v):
     return v
 
 
+RESULT_TABLES = ('indices', 'indices_harmonized', 'harvest_events', 'crop_seasons', 'field_status')
+
+
 class Store:
     def __init__(self, url, service_key, timeout=60):
         self.base = url.rstrip('/') + '/rest/v1'
@@ -53,23 +56,23 @@ class Store:
     # -- runs ---------------------------------------------------------------
     def claim_next_run(self):
         """Take the oldest QUEUED run and mark it RUNNING. Returns the run or None."""
-        rows = self._req('GET', 'sat_runs?status=eq.QUEUED&order=created_at.asc&limit=1&select=*')
+        rows = self._req('GET', 'index_runs?status=eq.QUEUED&order=created_at.asc&limit=1&select=*')
         if not rows:
             return None
         run = rows[0]
         now = datetime.now(timezone.utc).isoformat()
         claimed = self._req(
-            'PATCH', f'sat_runs?id=eq.{run["id"]}&status=eq.QUEUED',
+            'PATCH', f'index_runs?id=eq.{run["id"]}&status=eq.QUEUED',
             data=json.dumps({'status': 'RUNNING', 'started_at': now, 'progress': 0, 'message': 'Started'}),
             headers={'Prefer': 'return=representation'})
         return claimed[0] if claimed else None   # another worker got it first
 
     def get_run(self, run_id):
-        rows = self._req('GET', f'sat_runs?id=eq.{run_id}&select=*')
+        rows = self._req('GET', f'index_runs?id=eq.{run_id}&select=*')
         return rows[0] if rows else None
 
     def update_run(self, run_id, **fields):
-        self._req('PATCH', f'sat_runs?id=eq.{run_id}', data=json.dumps(_clean(fields)),
+        self._req('PATCH', f'index_runs?id=eq.{run_id}', data=json.dumps(_clean(fields)),
                   headers={'Prefer': 'return=minimal'})
 
     def is_cancelled(self, run_id):
@@ -77,12 +80,12 @@ class Store:
         return run is None or run['status'] == 'CANCELLED'
 
     # -- fields ---------------------------------------------------------------
-    def get_fields(self, field_set_id, page=1000):
+    def get_fields(self, layer_id, page=1000):
+        """gid, field_code, plant_date, crop_cycle, area_ha, geometry for every row of the layer table."""
         out, offset = [], 0
         while True:
-            rows = self._req('GET', f'sat_fields?field_set_id=eq.{field_set_id}'
-                                    f'&select=id,field_code,plant_date,crop_cycle,geometry'
-                                    f'&order=field_code.asc&limit={page}&offset={offset}')
+            rows = self._req('POST', f'rpc/layer_fields?limit={page}&offset={offset}',
+                             data=json.dumps({'p_layer_id': layer_id}))
             out.extend(rows)
             if len(rows) < page:
                 return out
@@ -90,7 +93,7 @@ class Store:
 
     # -- results --------------------------------------------------------------
     def clear_results(self, run_id):
-        for t in ('sat_values', 'sat_harvests', 'sat_field_summary'):
+        for t in RESULT_TABLES:
             self._req('DELETE', f'{t}?run_id=eq.{run_id}', headers={'Prefer': 'return=minimal'})
 
     def insert(self, table, rows, batch=1000):

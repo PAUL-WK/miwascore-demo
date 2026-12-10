@@ -2,10 +2,12 @@ import pandas as pd
 import pytest
 
 from pipeline import worker
-from pipeline.aggregate import aggregate, all_periods, clean_scenes
+from pipeline.aggregate import all_periods, clean_scenes, harmonize
 from pipeline.indices import validate
 
-from .synthetic import TODAY, fields_rows, make_scenes
+from .synthetic import GID, TODAY, fields_rows, make_scenes
+
+TABLES = ('indices', 'indices_harmonized', 'harvest_events', 'crop_seasons', 'field_status')
 
 
 class FakeStore:
@@ -13,9 +15,9 @@ class FakeStore:
 
     def __init__(self, run):
         self.run = dict(run)
-        self.tables = {'sat_values': [], 'sat_harvests': [], 'sat_field_summary': []}
+        self.tables = {t: [] for t in TABLES}
 
-    def get_fields(self, field_set_id):
+    def get_fields(self, layer_id):
         return fields_rows()
 
     def update_run(self, run_id, **f):
@@ -34,11 +36,17 @@ class FakeStore:
 
 
 def make_run(**kw):
-    run = {'id': 'run-1', 'run_no': 1, 'field_set_id': 'fs-1', 'indices': ['NDRE', 'CIre'],
-           'start_date': '2022-07-01', 'end_date': '2026-12-10', 'aggregation': 'monthly_mean',
+    run = {'id': 'run-1', 'run_no': 1, 'layer_id': 'layer-1', 'indices': ['ndre', 'cire'],
+           'start_date': '2022-07-01', 'end_date': '2026-12-10', 'period': 'month', 'stat': 'mean',
            'cloud_threshold': 0.6, 'min_clear_fraction': 0.7, 'detect_seasons': True, 'status': 'RUNNING'}
     run.update(kw)
     return run
+
+
+def scenes_by_gid():
+    s = make_scenes()
+    s['gid'] = s['field_code'].map(GID)
+    return clean_scenes(s.drop(columns='field_code'), 0.7)
 
 
 @pytest.fixture
@@ -49,95 +57,107 @@ def scenes_csv(tmp_path):
 
 
 def test_monthly_mean_matches_hand_calculation():
-    s = make_scenes().rename(columns={'field_code': 'field_id'})
-    s = clean_scenes(s, 0.7)
-    m = aggregate(s, ['NDRE', 'CIre'], 'monthly_mean')
-    month = m[m.field_id == 'A'].sort_values('n_scenes').iloc[-1].period_start   # a busy month
-    a = s[(s.field_id == 'A') & (s.date.dt.to_period('M').dt.start_time == month)]
-    row = m[(m.field_id == 'A') & (m.period_start == month)].iloc[0]
+    s = scenes_by_gid()
+    m = harmonize(s, ['ndre', 'cire'], 'month', 'mean')
+    a1 = m[m.gid == 1]
+    month = a1.sort_values('n_scenes').iloc[-1].period_start
+    a = s[(s.gid == 1) & (s.date.dt.to_period('M').dt.start_time == month)]
+    row = a1[a1.period_start == month].iloc[0]
     assert len(a) >= 2
-    assert row.NDRE == pytest.approx(a.NDRE.mean())
+    assert row.ndre == pytest.approx(a.ndre.mean())
     assert row.n_scenes == len(a)
 
 
-def test_other_aggregations():
-    s = clean_scenes(make_scenes().rename(columns={'field_code': 'field_id'}), 0.7)
-    w = aggregate(s, ['NDRE'], 'weekly_mean')
+def test_other_harmonisations():
+    s = scenes_by_gid()
+    w = harmonize(s, ['ndre'], 'week', 'mean')
     assert (w.period_start.dt.weekday == 0).all()
-    sc = aggregate(s, ['NDRE'], 'scene')
-    assert len(sc) == len(s)
-    mx = aggregate(s, ['NDRE'], 'monthly_max')
-    mn = aggregate(s, ['NDRE'], 'monthly_mean')
-    assert (mx.NDRE >= mn.NDRE - 1e-12).all()
-    assert len(all_periods('2024-01-01', '2025-01-01', 'monthly_mean')) == 12
+    assert len(harmonize(s, ['ndre'], 'scene', 'mean')) == len(s)
+    mx, mn = harmonize(s, ['ndre'], 'month', 'max'), harmonize(s, ['ndre'], 'month', 'mean')
+    assert (mx.ndre >= mn.ndre - 1e-12).all()
+    assert len(all_periods('2024-01-01', '2025-01-01', 'month')) == 12
+    with pytest.raises(ValueError):
+        harmonize(s, ['ndre'], 'year', 'mean')
 
 
 def test_clean_drops_cloudy_and_duplicates():
-    s = pd.DataFrame({'field_id': ['x', 'x', 'x'], 'date': ['2024-01-01', '2024-01-01', '2024-01-06'],
-                      'NDRE': [0.3, 0.31, 0.2], 'clear_pixels': [300, 380, 100], 'field_pixels': [400, 400, 400]})
+    s = pd.DataFrame({'gid': [7, 7, 7], 'date': ['2024-01-01', '2024-01-01', '2024-01-06'],
+                      'ndre': [0.3, 0.31, 0.2], 'clear_pixels': [300, 380, 100], 'field_pixels': [400, 400, 400]})
     c = clean_scenes(s, 0.7)
-    assert len(c) == 1 and c.iloc[0].NDRE == 0.31
+    assert len(c) == 1 and c.iloc[0].ndre == 0.31
 
 
-def test_unknown_index_rejected():
+def test_index_names():
+    assert validate(['NDRE', 'cire', 'ndre']) == ['ndre', 'cire']
     with pytest.raises(ValueError):
-        validate(['NDRE', 'XYZ'])
+        validate(['ndre', 'xyz'])
 
 
-def test_full_run_finds_known_harvests(scenes_csv):
+def test_full_run_fills_every_table(scenes_csv):
     store = FakeStore(make_run())
     worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
     assert store.run['status'] == 'DONE', store.run.get('message')
+    t = store.tables
 
-    summ = {r['field_id']: r for r in store.tables['sat_field_summary']}
-    harv = pd.DataFrame(store.tables['sat_harvests'])
+    # raw: one row per field per clear scene, wide columns
+    raw = t['indices']
+    assert raw and {'scene_date', 'ndre', 'cire', 'clear_fraction', 'gid', 'layer_id'} <= set(raw[0])
+    assert len({(r['gid'], str(r['scene_date'])) for r in raw}) == len(raw)
 
-    truth = {'id-A': ['2024-02-20', '2025-08-01'], 'id-B': ['2025-02-10'], 'id-E': ['2023-11-01', '2025-05-10']}
-    for fid, dates in truth.items():
-        found = sorted(harv[harv.field_id == fid].harvest_date)
-        assert len(found) == len(dates), (fid, found)
-        for f, t in zip(found, dates):
-            assert abs((f - pd.Timestamp(t)).days) <= 21, (fid, f, t)
+    # harmonised: monthly mean rows
+    h = t['indices_harmonized']
+    assert {r['period'] for r in h} == {'month'} and {r['stat'] for r in h} == {'mean'}
+    assert all(pd.Timestamp(r['period_start']).day == 1 for r in h)
+    assert store.run['rows_saved'] == len(h)
 
-    assert summ['id-C']['cane_confidence'] == 'low'          # maize-like field
-    assert summ['id-C']['stage'] == 'not cane-like'
-    assert summ['id-A']['cycle_now'] == 'RATOON 2'           # one harvest after the record
-    assert summ['id-B']['cycle_now'] == 'RATOON 1'
-    assert summ['id-D']['stage'] == 'growing'
-    for fid in ('id-A', 'id-B', 'id-D', 'id-E'):
-        assert summ[fid]['cane_confidence'] == 'high'
-        assert summ[fid]['date_check'] == 'match'
+    # harvests near the true dates
+    harv = pd.DataFrame(t['harvest_events'])
+    truth = {'A': ['2024-02-20', '2025-08-01'], 'B': ['2025-02-10'], 'E': ['2023-11-01', '2025-05-10']}
+    for code, dates in truth.items():
+        found = sorted(harv[harv.field_code == code].harvest_date)
+        assert len(found) == len(dates), (code, found)
+        for f, d in zip(found, dates):
+            assert abs((f - pd.Timestamp(d)).days) <= 21, (code, f, d)
 
-    vals = store.tables['sat_values']
-    assert vals and set(vals[0]['values']) == {'NDRE', 'CIre'}
-    assert store.run['rows_saved'] == len(vals)
+    status = {r['field_code']: r for r in t['field_status']}
+    assert status['C']['cane_confidence'] == 'low' and status['C']['stage'] == 'not cane-like'
+    assert status['A']['cycle_now'] == 'RATOON 2'
+    assert status['B']['cycle_now'] == 'RATOON 1'
+    assert status['D']['stage'] == 'growing'
+    for code in 'ABDE':
+        assert status[code]['cane_confidence'] == 'high' and status[code]['date_check'] == 'match'
+    assert status['A']['latest'] and set(status['A']['latest']) == {'ndre', 'cire'}
+
+    # seasons: A had RATOON 1 from the record, then RATOON 2 after the Aug 2025 harvest
+    sa = [s for s in t['crop_seasons'] if s['field_code'] == 'A']
+    assert [s['crop_cycle'] for s in sa] == ['RATOON 1', 'RATOON 2']
+    assert sa[0]['status'] == 'harvested' and sa[1]['status'] == 'current'
 
 
 def test_ndre_added_when_seasons_requested(scenes_csv):
-    store = FakeStore(make_run(indices=['CIre']))
+    store = FakeStore(make_run(indices=['cire']))
     worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
     assert store.run['status'] == 'DONE'
-    assert set(store.tables['sat_values'][0]['values']) == {'CIre', 'NDRE'}
+    assert 'ndre' in store.tables['indices_harmonized'][0]
 
 
 def test_without_seasons_only_values(scenes_csv):
-    store = FakeStore(make_run(indices=['CIre'], detect_seasons=False, aggregation='monthly_median'))
+    store = FakeStore(make_run(indices=['cire'], detect_seasons=False, period='week', stat='median'))
     worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
     assert store.run['status'] == 'DONE'
-    assert store.tables['sat_harvests'] == []
-    assert set(store.tables['sat_values'][0]['values']) == {'CIre'}
-    assert 'date_check' not in store.tables['sat_field_summary'][0]
+    assert store.tables['harvest_events'] == [] and store.tables['crop_seasons'] == []
+    assert 'ndre' not in store.tables['indices_harmonized'][0]
+    assert 'date_check' not in store.tables['field_status'][0]
 
 
 def test_bad_run_marked_failed(scenes_csv):
-    store = FakeStore(make_run(indices=['NOPE']))
+    store = FakeStore(make_run(indices=['nope']))
     worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
-    assert store.run['status'] == 'FAILED'
-    assert 'Unknown index' in store.run['message']
+    assert store.run['status'] == 'FAILED' and 'Unknown index' in store.run['message']
 
 
 def test_cancelled_run(scenes_csv):
     store = FakeStore(make_run(status='CANCELLED'))
     worker.process_run(store, store.run, scenes_csv=scenes_csv, today=TODAY)
     assert store.run['status'] == 'CANCELLED'
-    assert store.tables['sat_values'] == []
+    assert store.tables['indices'] == []
